@@ -198,6 +198,7 @@ class BealodShadow:
         now = self._clock.now()
         results = []
         with self._db.connection() as conn:
+            conn.execute("BEGIN")
             for watch in self._watches:
                 rows = conn.execute(
                     "SELECT * FROM bealod_shadow_samples WHERE mint=? AND pair_address=? "
@@ -220,7 +221,12 @@ class BealodShadow:
                 ).fetchone()
                 if self._provider is None:
                     decision = ObservationDecision("HOLD", "SOURCE_NOT_CONFIGURED", len(samples))
-                elif attempt is None or attempt["status"] != "OBSERVED":
+                elif (
+                    attempt is None
+                    or attempt["status"] != "OBSERVED"
+                    or not samples
+                    or _utc(samples[-1].retrieved_at) < attempt["attempted_utc"]
+                ):
                     decision = ObservationDecision("HOLD", "NO_SUCCESSFUL_LATEST_SCAN", len(samples))
                 else:
                     decision = assess(samples, now)

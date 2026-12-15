@@ -115,3 +115,59 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+
+  windows-package:
+    name: Windows deployment package
+    needs: [backend, frontend]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout tested SHA-256 commit
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 --no-tags \
+            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build bundled PWA
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'NPM_INSTALL_FAILED' }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'PWA_BUILD_FAILED' }
+      - name: Build commit-bound ZIP and test clean Windows install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
+          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.zip'
+          $python = (Get-Command python.exe).Source
+          & $python -I -B scripts/package_windows.py --output $zip --commit $commit
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP_BUILD_FAILED' }
+          & ./scripts/test_windows_package.ps1 -Package $zip -Commit $commit -Python $python
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ALODBE-2.0-Windows.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.sha256') -Encoding ascii
+          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.commit') -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alodbe-windows-tested-package
+          path: |
+            ${{ runner.temp }}/ALODBE-2.0-Windows.zip
+            ${{ runner.temp }}/ALODBE-2.0-Windows.sha256
+            ${{ runner.temp }}/ALODBE-2.0-Windows.commit
+          if-no-files-found: error
+          retention-days: 14

@@ -27,7 +27,7 @@
   Açılış/kapanış müzayedeleri ve yarım günler modellenmedi.
 * **Futures** nakit-defter modeliyle simüle edilir: funding, likidasyon, marj kademeleri yok.
 * **BEALOD**: kayma (slippage), likidite havuzu, DEX ücreti modeli yok.
-* **AI Academy**: 8 entegrasyonun hiçbirinde gerçek train/predict adaptörü yok; hepsi
+* **AI Academy**: 7 entegrasyonun hiçbirinde gerçek train/predict adaptörü yok; hepsi
   `not_installed` veya `installed_adapter_pending` görünür ve eğitim isteği 409 döner.
 * **AI ofis köprüsü**: yalnızca sözleşme; taşıma katmanı yok (`not_connected`).
 * **Kimlik doğrulama yok**: backend varsayılan olarak yalnızca `127.0.0.1` dinler.
@@ -96,3 +96,26 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   migrated or VPS deployed. Live equities updates and execution model remain pending.
 - Authentication is single-operator, not multi-user RBAC; TLS reverse proxy,
   rate limits, secret rotation procedure and deployment validation remain required.
+
+
+### Binance strategy decision — ETRE, not FreqAI
+
+- Remove FreqAI/Freqtrade from the new Academy catalog and dependency guidance.
+- Reuse the existing ETRE_LEVERAGED_TREND Binance USD-M paper engine; retain the
+  exact strategy rules and parameters from the verified legacy source package,
+  rather than rewriting a lookalike or transferring the whole legacy application.
+- Source package: Alodbe-Unified-Panel-bbb9d3c.zip; legacy branch
+  integration/etre-dual-engine-20261214; upstream ETRE commit
+  64403d68fee702d32a6a938fdfa5efd4fe444e5a.
+- Source files: backend/app/strategy/etre_trend.py,
+  backend/app/paper/etre_paper.py, backend/app/etre_worker.py.
+- Existing source supports two venues, but only Binance USD-M is in scope.
+  Preserve GPL notices and keep ETRE isolated from the new proprietary core.
+  Do not launch another worker or share its writable database with ALODBE.
+- Preserve funding, fee, slippage, liquidation/stop and entry deduplication
+  semantics; reconcile paper history and verify the global risk boundary before
+  activation. No real orders, no VPS changes, no Hyperliquid integration.
+- The exact deployed worker settings and P/L must be independently reconciled.
+  A reported one-day profit is not evidence of repeatable performance.
+- Worker integration is pending, not ready. The other seven Academy tools and
+  five market engines remain unchanged.

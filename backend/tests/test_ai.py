@@ -90,6 +90,13 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
         assert job["metrics"] == {"rows": 2, "mean_close": 3.0}
         assert svc.models.get(m["id"])["status"] == "trained"
 
+        with pytest.raises(ValueError, match="dataset_market_mismatch"):
+            svc.training.submit(
+                m["id"],
+                {"adapter_id": "v131_nyse", "symbol": "AAPL", "timeframe": "1d"},
+                run_inline=True,
+            )
+
         bad = svc.models.register("mean-fail", "test-mean", "nasdaq", {"fail": True})
         job = svc.training.submit(
             bad["id"], {"adapter_id": "csv_nasdaq", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True

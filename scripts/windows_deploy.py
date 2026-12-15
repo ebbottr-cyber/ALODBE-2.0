@@ -1,4 +1,9 @@
-"""Fresh Windows install only. No service, firewall, scheduled-task or old-ledger edits."""
+"""Windows install and in-place update. No service, firewall or scheduled-task edits.
+
+``install`` creates a fresh, separate directory. ``update`` replaces the code of an
+existing install after a verified backup, migrates its own database, checks that the
+ledger and the V131 history are unchanged and rolls back on any failure.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +17,14 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
 import threading
 import time
 import venv
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 SOURCE = Path(__file__).resolve().parent.parent
@@ -27,16 +34,22 @@ FULL_EXTRAS = "ai-lightgbm,ai-river,ai-qlib,ai-torch,ai-rl,ai-vectorbt,ai-nautil
 FULL_LOCK = "backend/requirements/windows-py312-full.lock"
 BUILD_LOCK = "backend/requirements/windows-py312-build.lock"
 GIB = 1024**3
-OPERATOR_SCHEMA = "alodbe.operator_config.v2"
+OPERATOR_SCHEMA = "alodbe.operator_config.v3"
+V2_OPERATOR_SCHEMA = "alodbe.operator_config.v2"
 LEGACY_OPERATOR_SCHEMA = "alodbe.operator_config.v1"
 EQUITY_MARKETS = ("bist", "nasdaq", "nyse", "xetra")
-UNIVERSE_RE = re.compile(r"(bist|nasdaq|nyse|xetra)=[A-Z0-9][A-Z0-9.\-]{0,19}(,[A-Z0-9][A-Z0-9.\-]{0,19}){0,19}")
+UNIVERSE_RE = re.compile(
+    r"(bist|nasdaq|nyse|xetra)=[A-Z0-9][A-Z0-9.\-]{0,19}(,[A-Z0-9][A-Z0-9.\-]{0,19}){0,19}"
+    r"|binance_futures=[A-Z0-9]{2,20}USDT(,[A-Z0-9]{2,20}USDT){0,9}"
+)
+BINANCE_SIGNAL_SOURCES = ("etre_file", "alodbe_trend_v1")
 V2_DEFAULTS = {
     "bealod_size_quotes_approved": False,
     "quote_feed_markets": [],
     "auto_paper_universe": [],
     "etre_signal_file": None,
 }
+V3_DEFAULTS = {"binance_signal_source": "etre_file", "bealod_dynamic_watchlist": False}
 OPERATOR_FILE = "operator-config.json"
 OFFICE_SECRET = "office_read.dpapi"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -57,6 +70,8 @@ def operator_config(
     quote_feed_markets: str | list[str] | None = None,
     auto_paper_universe: str | list[str] | None = None,
     etre_signal_file: str | None = None,
+    binance_signal_source: str = "etre_file",
+    bealod_dynamic_watchlist: bool = False,
 ) -> dict:
     """Operator-approved runtime choices. Everything defaults to off.
 
@@ -97,7 +112,15 @@ def operator_config(
         if not signal_path.is_absolute():
             raise ValueError("ETRE_SIGNAL_FILE_MUST_BE_ABSOLUTE")
         signal_file = str(signal_path.resolve())
-    if bealod_auto_scan and not (solana_observations and watchlist):
+    if binance_signal_source not in BINANCE_SIGNAL_SOURCES:
+        raise ValueError("BINANCE_SIGNAL_SOURCE_INVALID")
+    if binance_signal_source == "alodbe_trend_v1" and not binance_observations:
+        raise ValueError("ALODBE_TREND_V1_REQUIRES_BINANCE_APPROVAL")
+    if bealod_dynamic_watchlist and not solana_observations:
+        raise ValueError("BEALOD_DYNAMIC_WATCHLIST_REQUIRES_SOLANA_APPROVAL")
+    if bealod_auto_scan and not (
+        solana_observations and (watchlist or bealod_dynamic_watchlist)
+    ):
         raise ValueError("BEALOD_AUTO_SCAN_REQUIRES_SOLANA_APPROVAL_AND_WATCHLIST")
     if watchlist and not solana_observations:
         raise ValueError("BEALOD_WATCHLIST_REQUIRES_SOLANA_APPROVAL")
@@ -126,6 +149,8 @@ def operator_config(
         "quote_feed_markets": feeds,
         "auto_paper_universe": universe,
         "etre_signal_file": signal_file,
+        "binance_signal_source": binance_signal_source,
+        "bealod_dynamic_watchlist": bool(bealod_dynamic_watchlist),
         "real_orders_allowed": False,
     }
 
@@ -136,7 +161,10 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         # watchlist never matched the backend's mint:pool:quote format.
         if any(":" not in str(w) for w in raw.get("bealod_watchlist") or []):
             raise ValueError("LEGACY_WATCHLIST_NEEDS_POOL_AND_QUOTE_RECONFIGURE")
-        raw = {**V2_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
+        raw = {**V2_DEFAULTS, **raw, "schema": V2_OPERATOR_SCHEMA}
+    if raw.get("schema") == V2_OPERATOR_SCHEMA:
+        # V2.0.014 file: the V2.0.015 choices (trend source, dynamic watchlist) stay off.
+        raw = {**V3_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
     if raw.get("schema") != OPERATOR_SCHEMA or raw.get("real_orders_allowed") is not False:
         raise ValueError("OPERATOR_CONFIG_INVALID")
     checked = operator_config(
@@ -152,6 +180,8 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         quote_feed_markets=raw["quote_feed_markets"],
         auto_paper_universe=raw["auto_paper_universe"],
         etre_signal_file=raw["etre_signal_file"],
+        binance_signal_source=raw["binance_signal_source"],
+        bealod_dynamic_watchlist=raw["bealod_dynamic_watchlist"] is True,
     )
     if checked != raw:
         raise ValueError("OPERATOR_CONFIG_INVALID")
@@ -354,6 +384,10 @@ def runtime_env(
         env["ALODBE_AUTO_PAPER_UNIVERSE"] = ";".join(approved["auto_paper_universe"])
     if approved.get("etre_signal_file"):
         env["ALODBE_ETRE_SIGNAL_FILE"] = approved["etre_signal_file"]
+    env["ALODBE_BINANCE_SIGNAL_SOURCE"] = approved.get("binance_signal_source") or "etre_file"
+    env["ALODBE_BEALOD_DYNAMIC_WATCHLIST"] = str(
+        approved.get("bealod_dynamic_watchlist") is True
+    ).lower()
     return env
 
 
@@ -375,8 +409,11 @@ def python_path(root: Path) -> Path:
     return root / ".venv" / "Scripts" / "python.exe"
 
 
-def smoke_child() -> None:
-    """Run one private test server in this child; close it gracefully."""
+def smoke_child(existing: bool = False) -> None:
+    """Run one private test server in this child; close it gracefully.
+
+    ``existing`` (update): accounts and positions are expected and left untouched.
+    """
     import uvicorn
 
     from alodbe.config import get_settings
@@ -423,8 +460,10 @@ def smoke_child() -> None:
                 code != 200
                 or overview["real_orders_allowed"] is not False
                 or len(overview["markets"]) != 6
-                or overview["portfolio"]["accounts"]
-                or overview["portfolio"]["positions"]
+                or (
+                    not existing
+                    and (overview["portfolio"]["accounts"] or overview["portfolio"]["positions"])
+                )
             ):
                 raise RuntimeError("SMOKE_PAPER_SAFETY_MISMATCH")
             code, raw = request(port, "/")
@@ -437,14 +476,17 @@ def smoke_child() -> None:
                 raise RuntimeError("SMOKE_BACKEND_SHUTDOWN_FAILED")
 
 
-def smoke(root: Path, receipt: dict, token: str) -> None:
+def smoke(root: Path, receipt: dict, token: str, log_name: str = "install-smoke.log") -> None:
     check_port(receipt["port"])
-    with (root / "install-smoke.log").open("xb") as log:
+    existing = log_name != "install-smoke.log"
+    env = runtime_env(root, receipt, token)
+    env["ALODBE_AUTO_PAPER_AUTOSTART"] = "false"  # a smoke run never starts a worker
+    with (root / log_name).open("xb") as log:
         subprocess.run(
             [str(python_path(root)), "-I", "-B", str(root / "scripts" / "windows_deploy.py"),
-             "smoke-child"],
+             "smoke-child", *(["--existing"] if existing else [])],
             cwd=root,
-            env=runtime_env(root, receipt, token),
+            env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
             check=True,
@@ -484,6 +526,8 @@ def install(args: argparse.Namespace) -> None:
         quote_feed_markets=args.quote_feed_markets,
         auto_paper_universe=args.auto_paper_universe,
         etre_signal_file=args.etre_signal_file,
+        binance_signal_source=args.binance_signal_source,
+        bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
     )
     office_token = read_token_from_stdin() if args.office_read_token_stdin else None
     required = (12 if args.profile == "full" else 2) * GIB
@@ -601,9 +645,8 @@ def install(args: argparse.Namespace) -> None:
         raise
 
 
-def load_install() -> tuple[Path, dict, str]:
+def load_install(root: Path = SOURCE) -> tuple[Path, dict, str]:
     require_windows()
-    root = SOURCE
     receipt_file = root / RUNTIME
     no_reparse(receipt_file)
     receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
@@ -659,6 +702,8 @@ def configure(args: argparse.Namespace) -> None:
         quote_feed_markets=args.quote_feed_markets,
         auto_paper_universe=args.auto_paper_universe,
         etre_signal_file=args.etre_signal_file,
+        binance_signal_source=args.binance_signal_source,
+        bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
     )
     secret = root / "secrets" / OFFICE_SECRET
     no_reparse(secret)
@@ -729,8 +774,294 @@ def verify() -> None:
             m: {"state": w["state"], "reason": w.get("reason"), "blocker": auto["blockers"].get(m)}
             for m, w in sorted(auto["workers"].items())
         }
+        # Read-only data health (V2.0.015): V131 catalog and candle sync state.
+        code, raw = request(receipt["port"], "/api/data/history", token)
+        if code == 200:
+            history = json.loads(raw)
+            if history.get("execution_price_source") is not False:
+                raise RuntimeError("VERIFY_HISTORY_USED_AS_EXECUTION_PRICE")
+            report["v131_catalog"] = history.get("catalog")
+        code, raw = request(receipt["port"], "/api/data/candles/health", token)
+        if code == 200:
+            report["candle_sync"] = json.loads(raw)
     print(json.dumps(report, indent=2, sort_keys=True))
     print("VERIFY_PASS")
+
+
+# ---------------------------------------------------------------- in-place update
+#: Ledger tables whose rows an update must never change.
+LEDGER_TABLES = (
+    "paper_accounts", "paper_orders", "paper_fills", "paper_positions", "paper_funding",
+    "auto_paper_trades", "auto_paper_workers", "ai_models", "ai_model_promotions",
+    "risk_limits", "settings",
+)
+
+
+def database_fingerprint(path: Path) -> dict:
+    """Read-only: schema version and a row digest of every application table."""
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise RuntimeError(f"DATABASE_INTEGRITY_FAILED: {path.name}")
+        names = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+        ]
+        tables = {}
+        for name in names:
+            digest = hashlib.sha256()
+            rows = 0
+            quoted = '"' + name.replace('"', '""') + '"'
+            for row in conn.execute(f"SELECT * FROM {quoted} ORDER BY 1"):  # noqa: S608
+                digest.update(repr(tuple(row)).encode("utf-8"))
+                rows += 1
+            tables[name] = {"rows": rows, "sha256": digest.hexdigest()}
+        version = conn.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+    finally:
+        conn.close()
+    return {"schema_version": version, "tables": tables}
+
+
+def history_identity(path: Path) -> dict | None:
+    """Read-only identity of the V131 snapshot: size, mtime and bar count."""
+    if not path.exists():
+        return None
+    no_reparse(path)
+    info = path.stat()
+    conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    try:
+        bars = conn.execute("SELECT count(*) FROM bars").fetchone()[0]
+    finally:
+        conn.close()
+    return {"size": info.st_size, "mtime_ns": info.st_mtime_ns, "bars": bars}
+
+
+def sqlite_backup(source: Path, target: Path) -> None:
+    """Consistent copy through the SQLite backup API, then an integrity check."""
+    src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+    try:
+        dst = sqlite3.connect(target)
+        try:
+            src.backup(dst)
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("BACKUP_INTEGRITY_FAILED")
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def backup_install(root: Path, files: list[str], stamp: str) -> Path:
+    """Copy the code of the running release, its receipt and config, and the database.
+
+    Secrets (DPAPI) and ``var/history`` stay where they are and are not copied.
+    """
+    target = root / "backups" / stamp
+    no_reparse(target)
+    target.mkdir(parents=True, exist_ok=False)
+    digests = {}
+    for name in [*files, "release-manifest.json", RUNTIME, OPERATOR_FILE]:
+        source = root.joinpath(*PurePosixPath(name).parts)
+        no_reparse(source)
+        if not source.is_file():
+            if name == OPERATOR_FILE:
+                continue
+            raise RuntimeError(f"BACKUP_SOURCE_MISSING: {name}")
+        dest = target / "code" / Path(*PurePosixPath(name).parts)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        digests["code/" + name] = sha256(dest)
+    sqlite_backup(root / "var" / "alodbe.db", target / "alodbe.db")
+    digests["alodbe.db"] = sha256(target / "alodbe.db")
+    with (target / "backup-manifest.json").open("x", encoding="utf-8") as stream:
+        json.dump({"schema": "alodbe.update_backup.v1", "files": digests}, stream, indent=2)
+    return target
+
+
+def verify_backup(backup: Path) -> dict:
+    manifest = json.loads((backup / "backup-manifest.json").read_text(encoding="utf-8"))
+    for name, digest in manifest["files"].items():
+        if sha256(backup.joinpath(*PurePosixPath(name).parts)) != digest:
+            raise RuntimeError(f"BACKUP_HASH_MISMATCH: {name}")
+    return manifest
+
+
+def replace_code(root: Path, source: Path, old: list[str], new: list[str]) -> None:
+    """Remove files only the old release listed, then copy the new release's files."""
+    for name in sorted(set(old) - set(new)):
+        path = root.joinpath(*PurePosixPath(name).parts)
+        no_reparse(path)
+        if path.is_file():
+            path.unlink()
+    for name in new:
+        rel = PurePosixPath(name).parts
+        target = root.joinpath(*rel)
+        no_reparse(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source.joinpath(*rel), target)
+    shutil.copyfile(source / "release-manifest.json", root / "release-manifest.json")
+
+
+def restore_install(root: Path, backup: Path, old: list[str], new: list[str], db: bool) -> None:
+    """Put the backed-up release (and, if it was touched, the database) back."""
+    verify_backup(backup)
+    for name in sorted(set(new) - set(old)):
+        path = root.joinpath(*PurePosixPath(name).parts)
+        if path.is_file():
+            path.unlink()
+    for name in [*old, "release-manifest.json", RUNTIME, OPERATOR_FILE]:
+        saved = backup / "code" / Path(*PurePosixPath(name).parts)
+        target = root.joinpath(*PurePosixPath(name).parts)
+        if saved.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(saved, target)
+        elif name == OPERATOR_FILE and target.exists():
+            target.unlink()
+    if db:
+        live = root / "var" / "alodbe.db"
+        temp = live.with_name("alodbe.db.restore")
+        shutil.copyfile(backup / "alodbe.db", temp)
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(live) + suffix)
+            if side.exists():
+                side.unlink()
+        os.replace(temp, live)
+
+
+def check_preserved(before: dict, after: dict, *, migrated: bool) -> None:
+    """Every table that existed keeps its rows; after migration only new tables appear."""
+    for name, value in before["tables"].items():
+        if name == "schema_migrations":
+            continue
+        if after["tables"].get(name) != value:
+            raise RuntimeError(f"UPDATE_CHANGED_EXISTING_TABLE: {name}")
+    if not migrated and after["tables"].keys() != before["tables"].keys():
+        raise RuntimeError("UPDATE_TABLE_SET_CHANGED")
+
+
+def check_ledger(before: dict, after: dict) -> None:
+    for name in LEDGER_TABLES:
+        if name in before["tables"] and (
+            after["tables"].get(name, {}).get("rows") != before["tables"][name]["rows"]
+        ):
+            raise RuntimeError(f"UPDATE_LEDGER_ROW_COUNT_CHANGED: {name}")
+
+
+def reinstall_project(root: Path, profile: str) -> None:
+    """Editable reinstall of the project only; locked dependencies are unchanged."""
+    py = str(python_path(root))
+    pip = [py, "-I", "-m", "pip", "install", "--index-url", "https://pypi.org/simple"]
+    if profile == "full":
+        project = str(root / "backend") + "[" + FULL_EXTRAS + "]"
+        run_command(pip + ["--no-deps", "--no-build-isolation", "-e", project], root)
+    else:
+        run_command(pip + ["-e", str(root / "backend")], root)
+    run_command([py, "-I", "-m", "pip", "check"], root)
+
+
+def migrate(root: Path) -> int:
+    """Run the new release's migrations on its own database (never on V131)."""
+    code = (
+        "import sys; from pathlib import Path; "
+        "from alodbe.core.db import SCHEMA_VERSION, Database; "
+        "Database(Path(sys.argv[1])).initialize(); print(SCHEMA_VERSION)"
+    )
+    env = child_env()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    result = subprocess.run(
+        [str(python_path(root)), "-I", "-B", "-c", code, str(root / "var" / "alodbe.db")],
+        cwd=root, env=env, check=True, timeout=600, capture_output=True, text=True,
+    )
+    return int(result.stdout.strip().splitlines()[-1])
+
+
+def update(args: argparse.Namespace) -> None:
+    """Update an existing install in place; nothing is reinstalled from scratch."""
+    require_windows()
+    manifest = verified_manifest(SOURCE, args.commit)
+    root = Path(os.path.abspath(args.root))
+    no_reparse(root)
+    if root == SOURCE or root.is_relative_to(SOURCE) or SOURCE.is_relative_to(root):
+        raise ValueError("UPDATE_PACKAGE_MUST_BE_OUTSIDE_INSTALL")
+    # Installed source identity: receipt commit and every file hash of its manifest.
+    root, receipt, token = load_install(root)
+    if receipt["commit"] != args.installed_commit:
+        raise ValueError("INSTALLED_COMMIT_MISMATCH")
+    if receipt["commit"] == manifest["commit"]:
+        raise ValueError("ALREADY_AT_THIS_RELEASE")
+    old_manifest = verified_manifest(root, receipt["commit"])
+    for lock in (FULL_LOCK, BUILD_LOCK):
+        if old_manifest["files"].get(lock) != manifest["files"][lock]:
+            raise ValueError("UPDATE_DEPENDENCY_LOCK_CHANGED")
+    operator = validate_operator(
+        json.loads((root / OPERATOR_FILE).read_text(encoding="utf-8")), receipt["port"]
+    ) if (root / OPERATOR_FILE).exists() else operator_config(app_port=receipt["port"])
+    check_port(receipt["port"])  # the backend must be stopped
+    database = root / "var" / "alodbe.db"
+    no_reparse(database)
+    needed = 3 * database.stat().st_size + 512 * 1024 * 1024
+    if shutil.disk_usage(root).free < needed:
+        raise RuntimeError("INSUFFICIENT_FREE_DISK_FOR_UPDATE")
+    old_files, new_files = list(old_manifest["files"]), list(manifest["files"])
+    history = root / "var" / "history" / "v131.sqlite3"
+    history_before = history_identity(history)
+    db_before = database_fingerprint(database)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + receipt["commit"][:12]
+    backup = backup_install(root, old_files, stamp)
+    verify_backup(backup)
+    print("UPDATE_BACKUP:", backup, flush=True)
+    print("UPDATE_FROM:", receipt["commit"], "TO:", manifest["commit"], flush=True)
+    db_touched = False
+    try:
+        replace_code(root, SOURCE, old_files, new_files)
+        verified_manifest(root, manifest["commit"])
+        reinstall_project(root, receipt["profile"])
+        db_touched = True
+        schema = migrate(root)
+        db_after = database_fingerprint(database)
+        if db_after["schema_version"] != schema:
+            raise RuntimeError("UPDATE_SCHEMA_VERSION_MISMATCH")
+        check_preserved(db_before, db_after, migrated=True)
+        new_receipt = {
+            **receipt,
+            "commit": manifest["commit"],
+            "updated_from": receipt["commit"],
+            "update_backup": str(backup),
+            "real_orders_allowed": False,
+            "auto_start": False,
+            "state": "READY",
+        }
+        temp = root / (RUNTIME + ".new")
+        with temp.open("x", encoding="utf-8") as stream:
+            json.dump(new_receipt, stream, indent=2)
+        os.replace(temp, root / RUNTIME)
+        write_operator(root, operator)  # v1/v2 files are rewritten as v3, new choices off
+        smoke(root, new_receipt, token, f"update-smoke-{stamp}.log")
+        check_ledger(db_before, database_fingerprint(database))
+        if history_identity(history) != history_before:
+            raise RuntimeError("UPDATE_CHANGED_V131_HISTORY")
+    except BaseException:
+        print("UPDATE_FAILED_ROLLING_BACK:", backup, file=sys.stderr, flush=True)
+        restore_install(root, backup, old_files, new_files, db_touched)
+        reinstall_project(root, receipt["profile"])
+        verified_manifest(root, receipt["commit"])
+        if database_fingerprint(database)["tables"] != db_before["tables"]:
+            print("ROLLBACK_DATABASE_MISMATCH", file=sys.stderr)
+        else:
+            print("ROLLBACK_COMPLETE:", receipt["commit"], file=sys.stderr)
+        raise
+    print("UPDATE_SCHEMA_VERSION:", schema)
+    print("UPDATE_LEDGER_PRESERVED:", json.dumps(
+        {t: db_before["tables"][t]["rows"] for t in LEDGER_TABLES if t in db_before["tables"]},
+        sort_keys=True,
+    ))
+    print("UPDATE_V131_PRESERVED:", json.dumps(history_before, sort_keys=True))
+    print("OPERATOR_CONFIG:", json.dumps(operator, sort_keys=True))
+    print("AUTO_PAPER_ACTIVATION: explicit, per market, in the panel (nothing was activated)")
+    print("UPDATE_PASS")
 
 
 def main() -> None:
@@ -756,11 +1087,20 @@ def main() -> None:
         parser_.add_argument("--quote-feed-markets", default="")
         parser_.add_argument("--auto-paper-universe", default="")
         parser_.add_argument("--etre-signal-file")
+        parser_.add_argument(
+            "--binance-signal-source", choices=BINANCE_SIGNAL_SOURCES, default="etre_file"
+        )
+        parser_.add_argument("--bealod-dynamic-watchlist", action="store_true")
     change.add_argument("--keep-office-read-token", action="store_true")
     commands.add_parser("start")
     commands.add_parser("verify")
     commands.add_parser("show-token")
-    commands.add_parser("smoke-child")
+    child = commands.add_parser("smoke-child")
+    child.add_argument("--existing", action="store_true")
+    upgrade = commands.add_parser("update")
+    upgrade.add_argument("--root", required=True)
+    upgrade.add_argument("--commit", required=True)
+    upgrade.add_argument("--installed-commit", required=True)
     args = parser.parse_args()
     if args.command == "install":
         install(args)
@@ -771,9 +1111,12 @@ def main() -> None:
     if args.command == "verify":
         verify()
         return
+    if args.command == "update":
+        update(args)
+        return
     if args.command == "smoke-child":
         require_windows()
-        smoke_child()
+        smoke_child(args.existing)
         return
     root, receipt, token = load_install()
     if args.command == "show-token":

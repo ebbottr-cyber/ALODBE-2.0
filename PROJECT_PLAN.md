@@ -547,3 +547,22 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - Open: real sources (ETRE contract publication, Jupiter/RPC approval,
   licensed equity feed) and AI inference are not connected; Windows CI and VPS
   runtime have not run for this change.
+
+### V2.0.015 — automatic Paper activation candidate (local, not yet CI/VPS-verified)
+
+- Dashboard: derived V131 catalog (no full scans of the 8.5M-bar snapshot) and a
+  non-blocking AI Office probe. Measured locally on a synthetic 8.5M-bar copy:
+  `/api/dashboard` median 1,850 ms → 24 ms. Not measured on the VPS.
+- Data engine: candle store (migration 9), incremental closed-bar sync, gaps,
+  dedupe, OHLCV validation, rate limit, persisted exponential backoff, health.
+- Binance: `ALODBE_TREND_V1` (separately named, not ETRE) on closed USD-M klines,
+  liquidation-aware leverage. Original ETRE source not available: not integrated.
+- BEALOD: scanner, mint/Token-2022 checks, dynamic watchlist, SOL-pool two-leg
+  sized quotes. Real DexScreener/Jupiter/RPC calls not run from CI.
+- Equities: V131 warmup and universe report; no licensed free quote source found,
+  so equity auto Paper stays BLOCKED.
+- Windows: in-place `update` (manifest + installed identity check, backup,
+  migration, ledger/V131 preservation checks, rollback), operator config v3,
+  `ALODBE-V2.0.015-AutoPaper-Update.zip` built and update-tested by Windows CI.
+- Open: VPS run, real source connectivity, AI inference; verdict RELEASE_BLOCKED.
+

@@ -3,7 +3,7 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.014 otomatik Paper yürütme adayı (paket sürümü 2.0.14).** Kaynak kodu Paper ve
+> **Durum: V2.0.015 otomatik Paper aktivasyon adayı (paket sürümü 2.0.15).** Kaynak kodu Paper ve
 > araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
 > otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
 
@@ -11,19 +11,27 @@ eski Cyberbot kodu kullanılmaz.
 - Her piyasa için operatör onaylı otomatik Paper worker'ı: taze fiyat → strateji →
   merkezi risk → Paper emir → SL/TP çıkışı → K/Z → Academy geri bildirimi.
   Doğrulanmış kaynak yoksa piyasa `BLOCKED` kalır ve eksik halkayı adlandırır.
-- Binance ETRE dış worker raporu ve BEALOD gözlem/işlem altyapısı;
-  otomatik BEALOD yürütmesi için doğrulanmış işlem büyüklüğü kotasyonu bekleniyor.
+- Binance USD-M: ETRE sinyal dosyası veya ayrı adlı, ETRE olmayan `ALODBE_TREND_V1`
+  (kapanmış mumlar, likidasyon mesafesine göre kaldıraç). Orijinal ETRE kaynağı bu
+  depoda yoktur; entegre edilmemiştir.
+- BEALOD: token tarayıcı, mint yetkisi/Token-2022 uzantı kontrolleri, dinamik izleme
+  listesi, USDC/USDT ve SOL havuzları için iki yönlü boyutlu kotasyon. Doğrulanamayan
+  riskler (satış simülasyonu, holder yoğunluğu, likidite kilidi) açıkça raporlanır.
+- Hisse piyasaları: V131 geçmişi yalnızca ısınma (warmup) için; lisanslı ücretsiz canlı
+  kotasyon kaynağı bulunamadığı için otomatik Paper `BLOCKED` kalır.
+- Panel: V131 için uygulamaya ait türetilmiş katalog (arşive yazılmaz); `/api/dashboard`
+  tam tablo taraması yapmaz.
 - LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma
   adaptörleri; model aktivasyonu ve gerçek emirler kapalı.
 - Birleşik PWA terminali, Hisse Araştırma, Academy, mevcut AI Office köprüsü,
   kaynak kontrolü ve ayrı salt okunur geçmiş veri arşivi.
-- Windows tek paket adayı: [Kurulum ve geri dönüş rehberi](docs/WINDOWS_INSTALL.md).
-  Paket ancak yeni Windows kurulum CI görevi geçtikten sonra yayımlanır.
+- Windows paketi: yeni kurulum ve mevcut kurulum için yerinde güncelleme (yedek,
+  migration, defter/V131 koruma kontrolü, hata halinde geri dönüş):
+  [Kurulum, güncelleme ve geri dönüş rehberi](docs/WINDOWS_INSTALL.md).
 
-Eski ETRE motoru korunur. FreqAI yoktur. Gerçek veri aktarımı, canlı fiyatlar,
-haber kaynağı, ofis ajanlarının doğrulanması ve otomatik Paper işlem
-aktivasyonu kurulumdan ayrı kabul adımlarıdır. Ayrıntılar için
-[PROJECT_PLAN.md](PROJECT_PLAN.md).
+FreqAI yoktur. Gerçek veri bağlantıları, canlı fiyatlar, haber kaynağı, ofis ajanlarının
+doğrulanması ve otomatik Paper işlem aktivasyonu kurulumdan ayrı kabul adımlarıdır.
+Ayrıntılar için [PROJECT_PLAN.md](PROJECT_PLAN.md).
 
 ## Hızlı başlangıç
 

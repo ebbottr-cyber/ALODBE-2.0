@@ -19,9 +19,13 @@ param(
     [switch]$ApproveBealodSizeQuotes,
     # Equity markets with a licensed operator quote feed, e.g. 'bist,xetra'.
     [string]$QuoteFeedMarkets,
-    # e.g. 'bist=THYAO,ASELS;nasdaq=AAPL'
+    # e.g. 'bist=THYAO,ASELS;nasdaq=AAPL;binance_futures=BTCUSDT,ETHUSDT'
     [string]$AutoPaperUniverse,
     [string]$EtreSignalFile,
+    # etre_file (operator signal file) or alodbe_trend_v1 (ALODBE's own trend rule, not ETRE).
+    [ValidateSet('etre_file','alodbe_trend_v1')][string]$BinanceSignalSource = 'etre_file',
+    # Scanner-driven BEALOD watchlist (needs Solana observations).
+    [switch]$BealodDynamicWatchlist,
     [ValidateRange(1024,65535)][int]$OfficeHealthPort = 0,
     [string]$OfficeCaFile,
     # Prompts for the AI Office read token; it is stored with DPAPI, never on a command line.
@@ -43,6 +47,8 @@ if ($ApproveBealodSizeQuotes) { $argv += '--approve-bealod-size-quotes' }
 if ($QuoteFeedMarkets) { $argv += @('--quote-feed-markets',$QuoteFeedMarkets) }
 if ($AutoPaperUniverse) { $argv += @('--auto-paper-universe',$AutoPaperUniverse) }
 if ($EtreSignalFile) { $argv += @('--etre-signal-file',$EtreSignalFile) }
+$argv += @('--binance-signal-source',$BinanceSignalSource)
+if ($BealodDynamicWatchlist) { $argv += '--bealod-dynamic-watchlist' }
 if ($OfficeHealthPort -ne 0) { $argv += @('--office-health-port',[string]$OfficeHealthPort) }
 if ($OfficeCaFile) { $argv += @('--office-ca-file',$OfficeCaFile) }
 if ($OfficeReadToken) {

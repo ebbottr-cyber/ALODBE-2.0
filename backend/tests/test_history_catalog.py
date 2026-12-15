@@ -134,6 +134,18 @@ def test_catalog_survives_restart_without_rebuilding(archive, tmp_path):
     assert reopened.ready()
 
 
+def test_build_removes_temp_files_left_by_a_stopped_process(archive, tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    stale = cache / "v131.catalog.sqlite3.building-99999"
+    stale.write_bytes(b"partial")
+    other = cache / "unrelated.sqlite3"
+    other.write_bytes(b"keep")
+    _catalog(archive, tmp_path)
+    assert not stale.exists() and other.read_bytes() == b"keep"
+    assert sorted(p.name for p in cache.iterdir()) == ["unrelated.sqlite3", "v131.catalog.sqlite3"]
+
+
 def test_missing_archive_builds_nothing(tmp_path):
     catalog = V131Catalog(tmp_path / "absent.sqlite3", tmp_path / "cache" / "c.sqlite3")
     catalog.ensure(background=False)

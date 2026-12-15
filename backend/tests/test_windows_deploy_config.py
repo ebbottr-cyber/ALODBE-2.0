@@ -154,8 +154,9 @@ def test_build_backend_is_hash_pinned_and_isolation_disabled(deploy):
     assert pins == {"setuptools": full["setuptools"]}  # same pin as the full profile
     assert text.count("--hash=sha256:") == 2
     source = (REPO_ROOT / "scripts" / "windows_deploy.py").read_text(encoding="utf-8")
-    # The gym sdist and the editable project build only against the pinned backend.
-    assert source.count('"--no-build-isolation"') == 2
+    # The gym sdist, the editable project (install) and the editable project
+    # reinstall (update) build only against the pinned backend.
+    assert source.count('"--no-build-isolation"') == 3
     assert source.index("BUILD_LOCK).parts") < source.index("FULL_LOCK).parts")
 
 
@@ -198,7 +199,9 @@ def test_legacy_v1_operator_file_upgrades_with_sources_off(deploy):
         "real_orders_allowed": False,
     }
     upgraded = deploy.validate_operator(legacy, 8710)
-    assert upgraded["schema"] == "alodbe.operator_config.v2"
+    assert upgraded["schema"] == "alodbe.operator_config.v3"
+    assert upgraded["binance_signal_source"] == "etre_file"
+    assert upgraded["bealod_dynamic_watchlist"] is False
     assert upgraded["bealod_size_quotes_approved"] is False
     assert upgraded["quote_feed_markets"] == []
     assert upgraded["etre_signal_file"] is None
@@ -207,6 +210,63 @@ def test_legacy_v1_operator_file_upgrades_with_sources_off(deploy):
         deploy.validate_operator(mint_only, 8710)
     with pytest.raises(ValueError, match="OPERATOR_CONFIG_INVALID"):
         deploy.validate_operator({**legacy, "real_orders_allowed": True}, 8710)
+
+
+def test_v2_operator_file_upgrades_with_v2015_choices_off(deploy):
+    v2 = {
+        "schema": "alodbe.operator_config.v2",
+        "binance_observations_approved": True,
+        "solana_observations_approved": True,
+        "bealod_auto_scan": False,
+        "bealod_watchlist": [WATCH],
+        "office_health_port": None,
+        "office_ca_file": None,
+        "office_read_token_configured": False,
+        "bealod_size_quotes_approved": True,
+        "quote_feed_markets": [],
+        "auto_paper_universe": ["nasdaq=AAPL"],
+        "etre_signal_file": None,
+        "real_orders_allowed": False,
+    }
+    upgraded = deploy.validate_operator(v2, 8710)
+    assert upgraded["schema"] == "alodbe.operator_config.v3"
+    assert upgraded["binance_signal_source"] == "etre_file"
+    assert upgraded["bealod_dynamic_watchlist"] is False
+    assert upgraded["bealod_watchlist"] == [WATCH]
+    assert upgraded["auto_paper_universe"] == ["nasdaq=AAPL"]
+
+
+def test_v2015_choices_reach_the_backend_only_with_their_approvals(deploy, tmp_path):
+    config = deploy.operator_config(
+        app_port=8710,
+        binance_observations=True,
+        solana_observations=True,
+        bealod_auto_scan=True,
+        bealod_dynamic_watchlist=True,
+        binance_signal_source="alodbe_trend_v1",
+        auto_paper_universe="binance_futures=BTCUSDT,ETHUSDT;xetra=SAP",
+    )
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, config)
+    assert env["ALODBE_BINANCE_SIGNAL_SOURCE"] == "alodbe_trend_v1"
+    assert env["ALODBE_BEALOD_DYNAMIC_WATCHLIST"] == "true"
+    assert env["ALODBE_AUTO_PAPER_UNIVERSE"] == "binance_futures=BTCUSDT,ETHUSDT;xetra=SAP"
+    assert env["ALODBE_LIVE_TRADING"] == "false"
+    assert deploy.validate_operator(json.loads(json.dumps(config)), 8710) == config
+    default = deploy.runtime_env(tmp_path, _receipt(), TOKEN, None)
+    assert default["ALODBE_BINANCE_SIGNAL_SOURCE"] == "etre_file"
+    assert default["ALODBE_BEALOD_DYNAMIC_WATCHLIST"] == "false"
+    for kwargs, error in (
+        ({"binance_signal_source": "alodbe_trend_v1"}, "REQUIRES_BINANCE_APPROVAL"),
+        ({"binance_signal_source": "etre_original"}, "BINANCE_SIGNAL_SOURCE_INVALID"),
+        ({"bealod_dynamic_watchlist": True}, "REQUIRES_SOLANA_APPROVAL"),
+        ({"auto_paper_universe": "binance_futures=BTCUSD"}, "AUTO_PAPER_UNIVERSE_INVALID"),
+        (
+            {"auto_paper_universe": "binance_futures=" + ",".join(f"A{i}USDT" for i in range(11))},
+            "AUTO_PAPER_UNIVERSE_INVALID",
+        ),
+    ):
+        with pytest.raises(ValueError, match=error):
+            deploy.operator_config(app_port=8710, **kwargs)
 
 
 def test_vps_preflight_is_read_only():

@@ -100,3 +100,33 @@ BEALOD Jupiter boyutlu kotasyon + Solana slot zamanı (yanıt zamanı piyasa zam
 hisseler için lisanslı operatör kotasyon dosyası (`alodbe.quote_feed.v1`) + kapanmış günlük
 barlarla SMA20/50. V131 ve OHLCV yürütme fiyatı olarak kullanılmaz. Durumlar: STOPPED, WARMUP,
 READY, AUTO_PAPER_RUNNING, HOLD, RISK_STOP, DATA_STALE, BLOCKED, ERROR.
+
+## V2.0.015 eklemeleri
+
+- **V131 kataloğu** (`alodbe/data/history_catalog.py`): arşivden türetilmiş, ALODBE'ye ait
+  `var/cache/v131.catalog.sqlite3` (seri başına ardışık rowid aralıkları). Arka planda
+  kurulur, arşiv boyutu+mtime ile anahtarlanır, arşive asla yazılmaz. Panel, sembol
+  listesi ve bar okumaları tam tablo taraması yerine aralık sorgusu kullanır; katalog
+  hazır değilken sağlık sonucu önbelleğe alınır. AI Office yoklaması panel isteğini
+  beklemez (arka plan).
+- **Mum deposu** (migration 9, `alodbe/data/candles.py`): `market_candles` (kaynak, piyasa,
+  sembol, zaman dilimi, açılış zamanı birincil anahtar; mevcut bar asla üzerine yazılmaz,
+  çakışma sayılır), `data_sync_state` (artımlı senkron, kalıcı üstel bekleme, yeniden
+  başlatmada devam), boşluk tespiti, OHLCV doğrulaması, yalnızca kapanmış mumlar, hız
+  sınırı (418/429 duraklatması). Kaynaklar: Binance USD-M `fapi/v1/klines` ve
+  GeckoTerminal havuz OHLCV (atıf: "Source: GeckoTerminal").
+- **ALODBE_TREND_V1** (`alodbe/markets/binance_trend.py`): ETRE değildir. EMA20/50 + kapanış,
+  ATR14 stop (%0,5–%6), 2× hedef; kaldıraç stop mesafesine göre likidasyondan uzak tutulur
+  (`safe_leverage`), güvenli kaldıraç <1 ise HOLD. 200 bar ısınma; güncel olmayan mum →
+  `closed_bars_not_current`.
+- **BEALOD tarayıcı** (`alodbe/markets/bealod_scanner.py`): DexScreener profilleri/çiftleri,
+  likidite/hacim/işlem/yaş eşikleri, 50$ gidiş-dönüş kaybı, Solana RPC ile mint/freeze
+  yetkisi ve Token-2022 riskli uzantıları. Satış simülasyonu, holder yoğunluğu ve likidite
+  kilidi doğrulanamaz; her adayda `unverified` olarak raporlanır. Dinamik izleme listesi
+  açık pozisyonlu mint'leri her zaman korur. SOL havuzları iki bacaklı (USDC↔SOL↔token)
+  boyutlu kotasyonla, aynı slot aralığında (≤8 slot) fiyatlanır.
+- **Hisse ısınması**: güncel barlar güncelleme kaynağından; V131 günlük geçmişi yalnızca ilk
+  güncelleme barından önceki dönem için eklenir; %2'den büyük ek yeri farkı HOLD
+  (`history_splice_mismatch_review_required`). V131 yürütme fiyatı değildir.
+- **Şema koruması**: V2.0.015, bildiğinden yeni bir veritabanı şemasını açmayı reddeder.
+

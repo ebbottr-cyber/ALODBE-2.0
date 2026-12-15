@@ -132,7 +132,7 @@ jobs:
     name: Windows deployment package
     needs: [backend, frontend]
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: Checkout tested SHA-256 commit
         shell: bash
@@ -165,20 +165,50 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
-          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.zip'
           $python = (Get-Command python.exe).Source
           & $python -I -B scripts/package_windows.py --output $zip --commit $commit
           if ($LASTEXITCODE -ne 0) { throw 'ZIP_BUILD_FAILED' }
           & ./scripts/test_windows_package.ps1 -Package $zip -Commit $commit -Python $python
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  ALODBE-2.0-Windows.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.sha256') -Encoding ascii
-          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.commit') -Encoding ascii
+          "$hash  ALODBE-V2.0.015-AutoPaper-Update.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.sha256') -Encoding ascii
+          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.commit') -Encoding ascii
+      - name: Build the installed V2.0.014 package (update baseline)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          # V2.0.014 release commit; its tree equals the installed PR merge commit.
+          OLD_COMMIT: 765410c581ebdacefe754cf7ba3de59b93a2900a4ecea8f23a39984d4a6aa1e0
+        run: |
+          git fetch -q --depth=1 --no-tags \
+            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$OLD_COMMIT"
+          git worktree add -q --detach "$RUNNER_TEMP/old-release" "$OLD_COMMIT"
+          cd "$RUNNER_TEMP/old-release/frontend"
+          npm ci
+          npm run build
+          cd ..
+          python -I -B scripts/package_windows.py --output "$RUNNER_TEMP/ALODBE-V2.0.014.zip" --commit "$OLD_COMMIT"
+      - name: Test in-place update from V2.0.014 (backup, migration, rollback)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim()
+          $python = (Get-Command python.exe).Source
+          $log = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-windows-update-test.log'
+          & ./scripts/test_windows_update.ps1 -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.014.zip') `
+            -OldCommit '765410c581ebdacefe754cf7ba3de59b93a2900a4ecea8f23a39984d4a6aa1e0' `
+            -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.zip') `
+            -Commit $commit -Python $python *>&1 | Tee-Object -FilePath $log
+          if (-not (Select-String -LiteralPath $log -Pattern 'WINDOWS_UPDATE_PASS' -SimpleMatch -Quiet)) {
+            throw 'WINDOWS_UPDATE_TEST_FAILED'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: alodbe-windows-tested-package
           path: |
-            ${{ runner.temp }}/ALODBE-2.0-Windows.zip
-            ${{ runner.temp }}/ALODBE-2.0-Windows.sha256
-            ${{ runner.temp }}/ALODBE-2.0-Windows.commit
+            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.zip
+            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.sha256
+            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.commit
+            ${{ runner.temp }}/ALODBE-V2.0.015-windows-update-test.log
           if-no-files-found: error
           retention-days: 14

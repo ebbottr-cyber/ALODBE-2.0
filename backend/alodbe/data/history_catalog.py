@@ -156,8 +156,11 @@ class V131Catalog:
             raise DataSourceError("v131_snapshot_missing")
         started = time.monotonic()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # A build cut short by a stopped process leaves its own temp file; only one
+        # instance runs per data directory, so every earlier temp file is stale.
+        for stale in self.path.parent.glob(self.path.name + ".building-*"):
+            stale.unlink(missing_ok=True)
         temp = self.path.with_name(self.path.name + f".building-{os.getpid()}")
-        temp.unlink(missing_ok=True)
         try:
             with open_read_only(self.archive) as src, closing(sqlite3.connect(temp)) as out:
                 verify_schema(src)

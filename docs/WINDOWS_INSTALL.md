@@ -1,4 +1,8 @@
-# Windows Server 2022 — V2.0.014 isolated deployment candidate
+# Windows Server 2022 — V2.0.015 deployment and update candidate
+
+An existing V2.0.014 install is **updated in place** (see
+[In-place update from V2.0.014](#in-place-update-from-v20014)); a fresh install is
+only for a new machine or a new, separate directory.
 
 This is a fresh Paper/research terminal deployment, not a migration of active
 bots. Do not stop, replace or delete existing Cyberbot, ETRE or Minimal AI
@@ -85,7 +89,23 @@ trades only Paper money and only after an operator activates it in the panel
 market stays `BLOCKED` and names the missing link, for example
 `etre_signal_contract_not_published`, `operator_quote_feed_missing` or
 `bealod_size_quote_provider_not_configured`. `ALODBE_AUTO_PAPER_AUTOSTART`
-(default off) restarts already-activated workers at backend start.
+(default **on**; the V2.0.014 text said off, which was wrong) restarts only
+workers an operator had already activated, after a backend restart; it never
+activates a market. Set it to `false` to keep every worker stopped after a
+restart until it is activated again.
+
+V2.0.015 operator choices (both off by default and after an update):
+
+- `-BinanceSignalSource alodbe_trend_v1` (needs `-ApproveBinanceObservations`):
+  ALODBE's own EMA20/50 trend rule on closed Binance USD-M candles. It is **not**
+  ETRE: the original ETRE source is not in this repository and was not
+  integrated. `etre_file` (default) keeps the operator's ETRE signal file.
+  Symbols come from `-AutoPaperUniverse 'binance_futures=BTCUSDT,ETHUSDT'`
+  (at most 10, `...USDT`).
+- `-BealodDynamicWatchlist` (needs `-ApproveSolanaObservations`): the token
+  scanner (DexScreener profiles/pairs + Solana RPC mint checks) feeds the
+  BEALOD watchlist; held mints always stay on it. Unverifiable risks are
+  reported, not hidden.
 
 ### V131 history
 
@@ -112,6 +132,51 @@ torch. If the backend is running it also checks that anonymous API calls get
 401, the database identity, `real_orders_allowed: false` and reports the state,
 reason and blocker of all six auto paper workers (read-only; nothing is
 activated). Ends with `VERIFY_PASS`.
+
+## In-place update from V2.0.014
+
+Package: `ALODBE-V2.0.015-AutoPaper-Update.zip` from the successful CI run, with
+its `.sha256` and `.commit` files. Verify the hash first, extract it to a
+staging directory **outside** `C:\ALODBE-2.0`, stop the backend (Ctrl+C), then:
+
+```powershell
+$installed = (Get-Content 'C:\ALODBE-2.0\install-receipt.json' -Raw | ConvertFrom-Json).commit
+& '<staging>\scripts\update_windows.ps1' -Commit '<64-hex commit from the .commit file>' -InstalledCommit $installed
+```
+
+What it does, in order, and what it refuses:
+
+1. Verifies the package manifest (SHA-256 of every file) and the **installed**
+   release: receipt commit equals `-InstalledCommit` and every installed file
+   matches the installed manifest. A file edited on the server, the same
+   release twice, a changed dependency lock or a running backend (port in use)
+   stops it before anything is written.
+2. Backup to `C:\ALODBE-2.0\backups\<UTC time>-<old commit>`: the old code,
+   `release-manifest.json`, `install-receipt.json`, `operator-config.json`
+   and `var\alodbe.db` through the SQLite backup API (integrity-checked),
+   with a `backup-manifest.json` of SHA-256 hashes. DPAPI secrets
+   (`secrets\`, the login key) and `var\history` are not copied, moved or
+   changed.
+3. Replaces the code, reinstalls the project (no dependency changes), runs the
+   new migration (schema 9: candle store, sync state, BEALOD candidates; only
+   new tables) and checks every existing table's rows are byte-identical.
+4. Writes the new receipt, rewrites `operator-config.json` as schema v3 with
+   every V2.0.015 choice off, runs an authenticated smoke start with all
+   sources off and no worker started, then re-checks the ledger row counts
+   and that `var\history\v131.sqlite3` (size, mtime, bar count) is unchanged.
+5. On any failure after the backup: restores the code, receipt, operator file
+   and database from the backup, reinstalls the old project and re-verifies
+   the old manifest (`ROLLBACK_COMPLETE`).
+
+Success ends with `UPDATE_PASS`. Nothing is activated: auto Paper remains an
+explicit per-market operator action. Then run `verify_windows.ps1`, enable the
+new choices with `configure_windows.ps1` if wanted, and start the backend.
+
+Manual rollback after a successful update: stop the backend, extract the
+V2.0.014 package and copy back the files under `backups\<stamp>\code`, then
+restore `backups\<stamp>\alodbe.db` over `var\alodbe.db` (delete
+`alodbe.db-wal` and `alodbe.db-shm` first). Paper trades made after the update
+are lost by this; keep a copy of the V2.0.015 database before restoring.
 
 ## Change approved sources later
 
@@ -176,9 +241,10 @@ Rollback (nothing else was changed, so this restores the previous state):
 Rolling back from V2.0.014 to an earlier ALODBE 2.0 install: V2.0.014 is
 installed into a **new** directory, so the V2.0.013 directory and its
 database stay untouched. Stop the V2.0.014 backend and start the old one again
-with its own `start_windows.ps1`. Do not point an older version at a V2.0.014
-database: migration 8 is not reversible, and the older code refuses a newer
-schema. An operator-config.json from V2.0.013 (schema v1) is upgraded in memory
+with its own `start_windows.ps1`. Do not point an older version at a newer
+database: migrations are not reversible. Correction: V2.0.014 and earlier do
+**not** refuse a newer schema (an earlier text said they did); only V2.0.015
+and later refuse a database newer than they know. Use the backup instead. An operator-config.json from V2.0.013 (schema v1) is upgraded in memory
 with every new source off; a mint-only BEALOD watchlist must be reconfigured
 as `mint:pool:quoteMint` entries.
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +19,11 @@ ALL_OPEN = datetime(2026, 12, 15, 15, 0, tzinfo=UTC)
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(data_dir=tmp_path / "var", frontend_dist=tmp_path / "no-dist")
+    return Settings(
+        data_dir=tmp_path / "var",
+        frontend_dist=tmp_path / "no-dist",
+        access_token=secrets.token_urlsafe(32),
+    )
 
 
 @pytest.fixture
@@ -35,5 +40,6 @@ def services(settings: Settings, clock: FixedClock) -> Iterator[Services]:
 
 @pytest.fixture
 def client(services: Services) -> Iterator[TestClient]:
-    with TestClient(create_app(services=services)) as c:
+    headers = {"Authorization": f"Bearer {services.settings.access_token}"}
+    with TestClient(create_app(services=services), headers=headers) as c:
         yield c

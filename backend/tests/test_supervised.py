@@ -212,7 +212,8 @@ def test_real_optional_library_training(services, algorithm):
 
 
 def require_rl():
-    if any(importlib.util.find_spec(m) is None for m in ("torch", "gymnasium", "stable_baselines3")):
+    modules = ("torch", "gymnasium", "stable_baselines3")
+    if any(importlib.util.find_spec(m) is None for m in modules):
         if os.environ.get("ALODBE_REQUIRE_TORCH_TESTS") == "1":
             pytest.fail("required RL packages missing")
         pytest.skip("optional RL packages not installed")

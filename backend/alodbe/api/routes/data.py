@@ -167,3 +167,35 @@ def history_catalog(services: Svc) -> dict:
         # Historical bars feed research, backtests and indicator warmup only.
         "execution_price_source": False,
     }
+
+
+@router.get("/bealod/candidates")
+def bealod_candidates(services: Svc) -> dict:
+    service = services.bealod_watchlist
+    if service is None:
+        return {"enabled": False, "reason": "bealod_dynamic_watchlist_not_approved"}
+    return {
+        "enabled": True,
+        "last_scan": service.last,
+        "watches": [w.key for w in services.bealod_shadow.watches()],
+        "candidates": service.scanner.candidates(),
+        "execution_allowed": False,
+    }
+
+
+@router.post("/bealod/scan")
+def bealod_scan(services: Svc) -> dict:
+    service = services.bealod_watchlist
+    if service is None:
+        raise HTTPException(status_code=409, detail="bealod_dynamic_watchlist_not_approved")
+    return service.refresh()
+
+
+@router.get("/candles/health")
+def candle_health(services: Svc) -> dict:
+    from alodbe.data.candles import CandleStore, IncrementalUpdater
+
+    return {
+        "series": IncrementalUpdater(CandleStore(services.db), services.clock).health(),
+        "execution_price_source": False,
+    }

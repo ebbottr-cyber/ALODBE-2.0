@@ -39,6 +39,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             svc.bealod_shadow.start()
+            if svc.bealod_watchlist is not None and svc.settings.bealod_auto_scan:
+                svc.bealod_watchlist.start()
             if svc.settings.auto_paper_autostart:
                 # Only workers an operator activated earlier; each re-checks its
                 # account and reconciles positions before its first cycle.

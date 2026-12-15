@@ -8,10 +8,14 @@ Price time: the quote's ``contextSlot`` is converted to the chain's block time
 (``getBlockTime``). The HTTP response time is never used as the market time. A slot
 without a block time yet is rejected (``slot_time_unavailable``).
 
-Only stablecoin quote mints (USDC, USDT) are supported, so the USD price needs no
-second, differently timed conversion; other pools are rejected
-(``bealod_non_stable_quote_mint``). Disabled unless the operator approves the
-source (``ALODBE_BEALOD_SIZE_QUOTES_APPROVED``) after checking its terms.
+Stablecoin pools (USDC, USDT) are quoted directly. SOL pools (WSOL quote mint) are
+quoted as the two legs a USD account would really trade: USDC->SOL (best route, at
+most 0.5 % impact) then SOL->token on the pinned pool (and the reverse for a sale).
+Both legs must come from slots at most ``MAX_SLOT_SKEW`` apart; the combined price
+impact is limited to 2 %; the older slot's block time is the quote time. Other quote
+mints are rejected (``bealod_unsupported_quote_mint``). Disabled unless the operator
+approves the source (``ALODBE_BEALOD_SIZE_QUOTES_APPROVED``) after checking its terms
+(lite-api.jup.ag: free tier, about 60 requests/minute; requests are spaced 1 s).
 """
 
 from __future__ import annotations
@@ -37,7 +41,12 @@ STABLE_MINTS = {
     "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 6,  # USDC
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": 6,  # USDT
 }
+WSOL_MINT = "So11111111111111111111111111111111111111112"
+USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+SOL_DECIMALS = 9
 MAX_PRICE_IMPACT = Decimal("0.02")
+MAX_CONVERSION_IMPACT = Decimal("0.005")
+MAX_SLOT_SKEW = 8
 MAX_RESPONSE_BYTES = 256 * 1024
 SOURCE_ID = "jupiter_direct_route_quote"
 
@@ -80,7 +89,9 @@ class JupiterSizedQuotes:
         get_quote: Callable[[dict], object] = _get_quote,
         rpc: Callable[[str, list], object] = _rpc,
         monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._sleep = sleep
         self._get_quote = get_quote
         self._rpc = rpc
         self._monotonic = monotonic
@@ -89,10 +100,14 @@ class JupiterSizedQuotes:
         self._decimals: dict[str, int] = {}
 
     def _throttle(self) -> None:
+        """Space requests 1 s apart (waits); refuses only during a 418/429 pause."""
         with self._lock:
-            if self._monotonic() < self._next_request:
+            wait = self._next_request - self._monotonic()
+            if wait > 1:
                 raise DataSourceError("jupiter_quote_rate_limited")
-            self._next_request = self._monotonic() + 1
+            if wait > 0:
+                self._sleep(wait)
+            self._next_request = self._monotonic() + 1  # read after any sleep
 
     def _call(self, fn: Callable[[], object]) -> object:
         try:
@@ -127,56 +142,86 @@ class JupiterSizedQuotes:
             raise DataSourceError("slot_time_unavailable")
         return datetime.fromtimestamp(result, tz=UTC)
 
-    def _quote(self, watch: Watch, side: str, amount: int) -> SizedPoolQuote:
-        if watch.quote_mint not in STABLE_MINTS:
-            raise DataSourceError("bealod_non_stable_quote_mint")
+    def _leg(
+        self, input_mint: str, output_mint: str, amount: int, pool: str | None
+    ) -> tuple[int, int, int, Decimal, str]:
+        """(in, out, slot, impact, digest) of one ExactIn quote; ``pool`` pins one hop."""
         if amount <= 0:
             raise DataSourceError("bealod_invalid_size_or_price")
-        token_dec = self._token_decimals(watch.mint)
-        input_mint, output_mint = (
-            (watch.quote_mint, watch.mint) if side == "buy" else (watch.mint, watch.quote_mint)
-        )
         self._throttle()
         params = {
             "inputMint": input_mint,
             "outputMint": output_mint,
             "amount": str(amount),
             "slippageBps": "50",
-            "onlyDirectRoutes": "true",
             "swapMode": "ExactIn",
         }
+        if pool is not None:
+            params["onlyDirectRoutes"] = "true"
         payload = self._call(lambda: self._get_quote(params))
         try:
             assert isinstance(payload, dict)
             route = payload["routePlan"]
-            if not isinstance(route, list) or len(route) != 1:
-                raise DataSourceError("bealod_quote_not_single_pool")
-            info = route[0]["swapInfo"]
-            if info["ammKey"] != watch.pair_address:
-                raise DataSourceError("bealod_quote_pool_mismatch")
+            if pool is not None:
+                if not isinstance(route, list) or len(route) != 1:
+                    raise DataSourceError("bealod_quote_not_single_pool")
+                if route[0]["swapInfo"]["ammKey"] != pool:
+                    raise DataSourceError("bealod_quote_pool_mismatch")
             if (payload["inputMint"], payload["outputMint"]) != (input_mint, output_mint):
                 raise DataSourceError("bealod_quote_identity_mismatch")
             in_amount = int(payload["inAmount"])
             out_amount = int(payload["outAmount"])
             slot = payload["contextSlot"]
-            impact = Decimal(str(payload.get("priceImpactPct", "0")))
+            impact = abs(Decimal(str(payload.get("priceImpactPct", "0"))))
         except DataSourceError:
             raise
         except (AssertionError, KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise DataSourceError("invalid_jupiter_quote_payload") from exc
         if in_amount != amount or out_amount <= 0 or not isinstance(slot, int):
             raise DataSourceError("invalid_jupiter_quote_payload")
-        if not impact.is_finite() or abs(impact) > MAX_PRICE_IMPACT:
-            raise DataSourceError("bealod_price_impact_too_high")
-        stable_dec = STABLE_MINTS[watch.quote_mint]
-        if side == "buy":
-            usd = Decimal(in_amount).scaleb(-stable_dec)
-            qty = Decimal(out_amount).scaleb(-token_dec)
+        if not impact.is_finite():
+            raise DataSourceError("invalid_jupiter_quote_payload")
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+        return in_amount, out_amount, slot, impact, digest
+
+    def _quote(self, watch: Watch, side: str, amount: int) -> SizedPoolQuote:
+        token_dec = self._token_decimals(watch.mint)
+        if watch.quote_mint in STABLE_MINTS:
+            stable_dec = STABLE_MINTS[watch.quote_mint]
+            pool = watch.pair_address
+            pair = (
+                (watch.quote_mint, watch.mint) if side == "buy" else (watch.mint, watch.quote_mint)
+            )
+            in_amt, out_amt, slot, impact, digest = self._leg(*pair, amount, pool)
+            if impact > MAX_PRICE_IMPACT:
+                raise DataSourceError("bealod_price_impact_too_high")
+            if side == "buy":
+                usd, qty = Decimal(in_amt).scaleb(-stable_dec), Decimal(out_amt).scaleb(-token_dec)
+            else:
+                qty, usd = Decimal(in_amt).scaleb(-token_dec), Decimal(out_amt).scaleb(-stable_dec)
+            slots, ref = (slot,), f"slot:{slot}:{digest}"
+        elif watch.quote_mint == WSOL_MINT:
+            usdc_dec, pool = STABLE_MINTS[USDC_MINT], watch.pair_address
+            if side == "buy":  # USDC -> SOL (any route), then SOL -> token on the pool
+                usd_in, sol, slot_a, imp_a, dig_a = self._leg(USDC_MINT, WSOL_MINT, amount, None)
+                _, tok, slot_b, imp_b, dig_b = self._leg(WSOL_MINT, watch.mint, sol, pool)
+                usd, qty = Decimal(usd_in).scaleb(-usdc_dec), Decimal(tok).scaleb(-token_dec)
+            else:  # token -> SOL on the pool, then SOL -> USDC
+                tok, sol, slot_b, imp_b, dig_b = self._leg(watch.mint, WSOL_MINT, amount, pool)
+                _, usd_out, slot_a, imp_a, dig_a = self._leg(WSOL_MINT, USDC_MINT, sol, None)
+                qty, usd = Decimal(tok).scaleb(-token_dec), Decimal(usd_out).scaleb(-usdc_dec)
+            if imp_a > MAX_CONVERSION_IMPACT:
+                raise DataSourceError("bealod_sol_conversion_impact_too_high")
+            if imp_a + imp_b > MAX_PRICE_IMPACT:
+                raise DataSourceError("bealod_price_impact_too_high")
+            if abs(slot_a - slot_b) > MAX_SLOT_SKEW:
+                raise DataSourceError("bealod_quote_legs_not_simultaneous")
+            slots, ref = (slot_a, slot_b), f"slots:{slot_a}/{slot_b}:{dig_a}{dig_b}"
         else:
-            qty = Decimal(in_amount).scaleb(-token_dec)
-            usd = Decimal(out_amount).scaleb(-stable_dec)
-        observed = self._slot_time(slot)
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+            raise DataSourceError("bealod_unsupported_quote_mint")
+        if qty <= 0 or usd <= 0:
+            raise DataSourceError("bealod_invalid_size_or_price")
+        observed = self._slot_time(min(slots))  # the older leg dates the quote
         return SizedPoolQuote(
             mint=watch.mint,
             pair_address=watch.pair_address,
@@ -186,13 +231,16 @@ class JupiterSizedQuotes:
             average_price_usd=usd / qty,
             observed_at=observed,
             source_id=self.source_id,
-            quote_ref=f"slot:{slot}:{digest}",
+            quote_ref=ref,
         )
 
     def buy_quote(self, watch: Watch, max_notional_usd: Decimal) -> SizedPoolQuote:
-        dec = STABLE_MINTS.get(watch.quote_mint)
-        if dec is None:
-            raise DataSourceError("bealod_non_stable_quote_mint")
+        if watch.quote_mint in STABLE_MINTS:
+            dec = STABLE_MINTS[watch.quote_mint]
+        elif watch.quote_mint == WSOL_MINT:
+            dec = STABLE_MINTS[USDC_MINT]  # the USD budget enters as USDC
+        else:
+            raise DataSourceError("bealod_unsupported_quote_mint")
         amount = int((max_notional_usd.scaleb(dec)).to_integral_value(rounding=ROUND_DOWN))
         return self._quote(watch, "buy", amount)
 
@@ -204,4 +252,4 @@ class JupiterSizedQuotes:
         return self._quote(watch, "sell", int(amount))
 
 
-__all__ = ["JupiterSizedQuotes", "STABLE_MINTS"]
+__all__ = ["JupiterSizedQuotes", "STABLE_MINTS", "WSOL_MINT"]

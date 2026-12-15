@@ -24,6 +24,7 @@ from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.data.solana_observations import SolanaPoolObservations
 from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
+from alodbe.markets.bealod_scanner import BealodScanner, BealodWatchlistService
 from alodbe.markets.bealod_shadow import BealodShadow, parse_watches
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import (
@@ -56,12 +57,15 @@ class Services:
     office: DecisionSupportBridge
     auto: AutoPaperSupervisor
     history_catalog: V131Catalog | None = None
+    bealod_watchlist: BealodWatchlistService | None = None
     instance_lock: InstanceLock | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
         try:
             self.auto.stop_all()
+            if self.bealod_watchlist is not None:
+                self.bealod_watchlist.stop()
             self.bealod_shadow.stop()
             self.training.shutdown()
         finally:
@@ -78,8 +82,12 @@ def build_services(
     gate = ResearchGate(settings.research_min_available_mib, settings.research_max_used_pct)
     watches = parse_watches(settings.bealod_watchlist)
     solana = SolanaPoolObservations(clock) if settings.solana_observations_approved else None
-    if settings.bealod_auto_scan and (solana is None or not watches):
+    if settings.bealod_auto_scan and (
+        solana is None or not (watches or settings.bealod_dynamic_watchlist)
+    ):
         raise ValueError("bealod_auto_scan_requires_approved_source_and_watchlist")
+    if settings.bealod_dynamic_watchlist and solana is None:
+        raise ValueError("bealod_dynamic_watchlist_requires_solana_approval")
     office: DecisionSupportBridge = UnconnectedOfficeBridge()
     port, ca = settings.office_health_port, settings.office_ca_file
     if (port is None) != (ca is None):
@@ -97,6 +105,18 @@ def build_services(
     except BaseException:
         instance_lock.release()
         raise
+
+
+def _held_bealod_mints(db: Database) -> set[str]:
+    with db.connection() as conn:
+        return {
+            r[0]
+            for r in conn.execute(
+                "SELECT p.symbol FROM paper_positions p JOIN paper_accounts a "
+                "ON a.id=p.account_id WHERE a.market_id='bealod_solana' AND "
+                "CAST(p.quantity AS REAL)!=0"
+            )
+        }
 
 
 def _build(settings, clock, integrations, gate, watches, solana, office, instance_lock):
@@ -143,7 +163,18 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     binance_quotes = (
         BinancePublicQuotes(clock=clock) if settings.binance_observations_approved else None
     )
-    bealod_shadow = BealodShadow(db, clock, solana, watches, settings.bealod_auto_scan)
+    bealod_shadow = BealodShadow(
+        db, clock, solana, watches, settings.bealod_auto_scan, settings.bealod_dynamic_watchlist
+    )
+    bealod_quotes = JupiterSizedQuotes() if settings.bealod_size_quotes_approved else None
+    bealod_watchlist = None
+    if settings.bealod_dynamic_watchlist:
+        bealod_watchlist = BealodWatchlistService(
+            BealodScanner(db, clock, bealod_quotes),
+            bealod_shadow,
+            watches,
+            lambda: _held_bealod_mints(db),
+        )
     auto = build_supervisor(
         db=db,
         ledger=ledger,
@@ -161,7 +192,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         binance_signal_source=settings.binance_signal_source,
         # Public klines use the same operator approval as the public book ticker.
         binance_klines=BinanceKlines() if binance_quotes is not None else None,
-        bealod_provider=JupiterSizedQuotes() if settings.bealod_size_quotes_approved else None,
+        bealod_provider=bealod_quotes,
         champion=promotions.champion,
         instance_id=training.instance_id,
     )
@@ -185,5 +216,6 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         office=office,
         auto=auto,
         history_catalog=history_catalog,
+        bealod_watchlist=bealod_watchlist,
         instance_lock=instance_lock,
     )

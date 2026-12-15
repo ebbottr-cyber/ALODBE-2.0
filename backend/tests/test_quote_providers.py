@@ -163,7 +163,7 @@ def test_jupiter_sized_quote_uses_slot_time_and_pool_identity():
         ({"route_pool": WSOL}, USDC, "bealod_quote_pool_mismatch"),
         ({"hops": 2}, USDC, "bealod_quote_not_single_pool"),
         ({"impact": "0.05"}, USDC, "bealod_price_impact_too_high"),
-        ({}, WSOL, "bealod_non_stable_quote_mint"),
+        ({}, "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", "bealod_unsupported_quote_mint"),
     ],
 )
 def test_jupiter_rejects_unsafe_quotes(kwargs, watch_quote, reason):
@@ -180,3 +180,60 @@ def test_jupiter_without_slot_time_is_not_a_market_time():
     )
     with pytest.raises(DataSourceError, match="slot_time_unavailable"):
         provider.buy_quote(Watch(MINT, PAIR, USDC), D("99"))
+
+
+def _two_leg(sol_slot=123456, pool_slot=123458, sol_impact="0.001", pool_impact="0.004"):
+    """USDC->SOL leg (any route) and SOL<->token leg on the pinned pool."""
+
+    def get(params):
+        pair = (params["inputMint"], params["outputMint"])
+        amount = int(params["amount"])
+        if WSOL in pair and MINT not in pair:  # conversion leg
+            assert "onlyDirectRoutes" not in params
+            out = amount * 5 if pair[0] == USDC else amount // 5  # 1 SOL = 200 USDC
+            slot, impact, route = sol_slot, sol_impact, [{"swapInfo": {"ammKey": "x"}}] * 2
+        else:
+            assert params["onlyDirectRoutes"] == "true"
+            # 1 token = 1 SOL: 1e9 lamports <-> 1e6 raw token units (6 decimals)
+            out = amount // 1000 if pair[0] == WSOL else amount * 1000
+            slot, impact, route = pool_slot, pool_impact, [{"swapInfo": {"ammKey": PAIR}}]
+        return {
+            "inputMint": pair[0],
+            "outputMint": pair[1],
+            "inAmount": str(amount),
+            "outAmount": str(out),
+            "priceImpactPct": impact,
+            "contextSlot": slot,
+            "routePlan": route,
+        }
+
+    return get
+
+
+def _timer():
+    now = [0.0]
+    return {"monotonic": lambda: now[0], "sleep": lambda s: now.__setitem__(0, now[0] + s)}
+
+
+def test_sol_pool_is_quoted_as_two_simultaneous_legs():
+    provider = JupiterSizedQuotes(get_quote=_two_leg(), rpc=_Rpc(), **_timer())
+    q = provider.buy_quote(Watch(MINT, PAIR, WSOL), D("100"))
+    # 100 USDC -> 0.5 SOL (500_000_000 lamports) -> 500_000 raw token units (6 dp) = 0.5
+    assert q.quantity == D("0.5") and q.average_price_usd == D(200)
+    assert q.quote_ref.startswith("slots:123456/123458:") and q.observed_at == NOW
+    sell = provider.sell_quote(Watch(MINT, PAIR, WSOL), D("0.5"))
+    assert sell.quantity == D("0.5") and sell.average_price_usd == D(200)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"pool_slot": 123500}, "bealod_quote_legs_not_simultaneous"),
+        ({"sol_impact": "0.01"}, "bealod_sol_conversion_impact_too_high"),
+        ({"pool_impact": "0.0195"}, "bealod_price_impact_too_high"),
+    ],
+)
+def test_sol_pool_two_leg_quote_is_refused_when_unsafe(kwargs, reason):
+    provider = JupiterSizedQuotes(get_quote=_two_leg(**kwargs), rpc=_Rpc(), **_timer())
+    with pytest.raises(DataSourceError, match=reason):
+        provider.buy_quote(Watch(MINT, PAIR, WSOL), D("100"))

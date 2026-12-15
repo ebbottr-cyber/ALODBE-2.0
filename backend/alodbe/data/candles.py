@@ -283,7 +283,7 @@ class _RateLimited:
                 raise DataSourceError(f"{prefix}_rate_limited")
             if wait > 0:  # normal spacing: wait, do not fail the caller
                 self._sleep(wait)
-            self._next = self._monotonic() + max(wait, 0) + self._spacing
+            self._next = self._monotonic() + self._spacing  # read after any sleep
         try:
             return fn()
         except HTTPError as exc:

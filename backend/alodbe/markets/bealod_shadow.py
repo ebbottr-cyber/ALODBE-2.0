@@ -72,8 +72,9 @@ class BealodShadow:
         provider: SolanaPoolObservations | None,
         watches: tuple[Watch, ...] = (),
         auto_scan: bool = False,
+        dynamic_watchlist: bool = False,
     ) -> None:
-        if auto_scan and (provider is None or not watches):
+        if auto_scan and (provider is None or not (watches or dynamic_watchlist)):
             raise ValueError("bealod_auto_scan_requires_approved_source_and_watchlist")
         self._db = db
         self._clock = clock
@@ -82,6 +83,15 @@ class BealodShadow:
         self._auto_scan = auto_scan
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def watches(self) -> tuple[Watch, ...]:
+        return self._watches
+
+    def set_watches(self, watches: tuple[Watch, ...]) -> None:
+        """Replace the watched pools (dynamic watchlist). One tuple swap, no partial state."""
+        if len(watches) > MAX_WATCHES or len({w.mint for w in watches}) != len(watches):
+            raise ValueError("bealod_watchlist_limit")
+        self._watches = tuple(watches)
 
     def start(self) -> None:
         if not self._auto_scan or self._thread is not None:
@@ -118,7 +128,7 @@ class BealodShadow:
                 r["mint"]: r["attempted_utc"]
                 for r in conn.execute("SELECT mint,attempted_utc FROM bealod_shadow_attempts")
             }
-            due = [w for w in self._watches if attempts.get(w.mint, "") <= mint_cutoff]
+            due = [w for w in self.watches() if attempts.get(w.mint, "") <= mint_cutoff]
             if not due:
                 return None
             watch = min(due, key=lambda w: attempts.get(w.mint, ""))
@@ -199,7 +209,7 @@ class BealodShadow:
         results = []
         with self._db.connection() as conn:
             conn.execute("BEGIN")
-            for watch in self._watches:
+            for watch in self.watches():
                 rows = conn.execute(
                     "SELECT * FROM bealod_shadow_samples WHERE mint=? AND pair_address=? "
                     "AND quote_mint=? ORDER BY retrieved_utc DESC LIMIT ?",

@@ -48,13 +48,11 @@ def audit_runtime(root: Path, now: datetime) -> dict:
         return {**result, "reason": "fresh_report_or_ledger_missing"}
 
     stamp = before["reported_at"]
-    midnight = datetime.fromtimestamp(stamp, UTC).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    ).timestamp()
+    day = datetime.fromtimestamp(stamp, UTC)
+    midnight = day.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     try:
-        with closing(
-            sqlite3.connect(ledger_path.as_uri() + "?mode=ro", uri=True, timeout=1)
-        ) as conn:
+        uri = ledger_path.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA query_only = ON")
             conn.execute("BEGIN")
@@ -124,7 +122,7 @@ def audit_runtime(root: Path, now: datetime) -> dict:
         )
     else:
         checks["reported_equity_arithmetic"] = None
-    if not all(value is True for key, value in checks.items() if key != "reported_equity_arithmetic"):
+    if not all(checks[key] for key in expected):
         return {**result, "checks": checks, "reason": "ledger_report_mismatch"}
     if checks["reported_equity_arithmetic"] is False:
         return {**result, "checks": checks, "reason": "equity_arithmetic_mismatch"}

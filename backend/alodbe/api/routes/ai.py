@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from alodbe.ai.contracts import IntegrationUnavailableError
 from alodbe.api.deps import get_services
+from alodbe.core.resources import ResearchBlocked
 from alodbe.services import Services
 
 router = APIRouter(prefix="/api/ai", tags=["ai-academy"])
@@ -52,7 +53,7 @@ def register_model(body: RegisterModelBody, services: Svc) -> dict:
 def train(model_id: int, body: TrainBody, services: Svc) -> dict:
     try:
         return services.training.submit(model_id, body.model_dump())
-    except IntegrationUnavailableError as exc:
+    except (IntegrationUnavailableError, ResearchBlocked) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc

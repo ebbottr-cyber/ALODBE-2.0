@@ -117,3 +117,13 @@ def test_public_ledger_requires_quote(services):
     with pytest.raises(DataSourceError, match="execution_quote_required"):
         services.ledger.place_order(account["id"], engine, order)
     assert services.ledger.orders(account["id"]) == []
+
+
+def test_public_ledger_rejects_binance_even_with_valid_quote(services, clock):
+    engine = services.markets.get("binance_futures")
+    account = services.ledger.create_account(engine, "quote", D("1000"), D("0"))
+    quote = ExecutionQuote(engine.id, "BTCUSDT", "buy", D("100"), D("5"), clock.now(), "fixture")
+    order = OrderRequest("BTCUSDT", "buy", D("0.01"), quote.price, quote.source_id)
+    with pytest.raises(DataSourceError, match="binance_execution_managed_by_etre"):
+        services.ledger.place_order(account["id"], engine, order, quote=quote)
+    assert services.ledger.orders(account["id"]) == []

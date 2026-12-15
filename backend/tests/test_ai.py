@@ -70,7 +70,7 @@ class _MeanCloseIntegration(AIIntegration):
 
 
 def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
-    csv_dir = settings.data_dir / "csv"
+    csv_dir = settings.data_dir / "csv" / "nasdaq"
     csv_dir.mkdir(parents=True)
     (csv_dir / "AAPL_1d.csv").write_text(
         "open_time,open,high,low,close,volume\n"
@@ -83,7 +83,7 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
     try:
         m = svc.models.register("mean", "test-mean", "nasdaq", {})
         job = svc.training.submit(
-            m["id"], {"adapter_id": "csv", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
+            m["id"], {"adapter_id": "csv_nasdaq", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
         )
         job = svc.training.get_job(job["id"])
         assert job["status"] == "succeeded"
@@ -92,7 +92,7 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
 
         bad = svc.models.register("mean-fail", "test-mean", "nasdaq", {"fail": True})
         job = svc.training.submit(
-            bad["id"], {"adapter_id": "csv", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
+            bad["id"], {"adapter_id": "csv_nasdaq", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
         )
         job = svc.training.get_job(job["id"])
         assert job["status"] == "failed" and "requested failure" in job["error"]
@@ -100,7 +100,7 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
         assert svc.models.get(bad["id"])["metrics"] is None
 
         missing = svc.training.submit(
-            m["id"], {"adapter_id": "csv", "symbol": "MSFT", "timeframe": "1d"}, run_inline=True
+            m["id"], {"adapter_id": "csv_nasdaq", "symbol": "MSFT", "timeframe": "1d"}, run_inline=True
         )
         assert svc.training.get_job(missing["id"])["status"] == "failed"
     finally:

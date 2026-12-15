@@ -1,10 +1,12 @@
+from dataclasses import asdict
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alodbe.api.deps import get_services
-from alodbe.data.base import DataSourceError
+from alodbe.data.base import DataSourceError, Timeframe
+from alodbe.data.quality import assess_candles
 from alodbe.data.quotes import validate_quote
 from alodbe.markets.base import OrderValidationError
 from alodbe.services import Services
@@ -102,4 +104,47 @@ def observe_solana(mint: str, services: Svc) -> dict:
             }
             for p in pools
         ],
+    }
+
+
+@router.get("/quality")
+def data_quality(
+    services: Svc,
+    market_id: str,
+    adapter_id: str,
+    symbol: Annotated[str, Query(min_length=1, max_length=200)],
+    timeframe: Timeframe,
+    limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+) -> dict:
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    try:
+        adapter = services.data_sources.get(adapter_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="unknown_adapter") from exc
+    if market_id not in adapter.info.markets or adapter.info.requires_network:
+        raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
+    try:
+        bars = adapter.fetch_candles(symbol, timeframe, limit=limit)
+        report = assess_candles(
+            bars, symbol, timeframe, services.clock.now(), services.markets.get(market_id)
+        )
+    except (DataSourceError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="dataset_read_or_validation_failed") from exc
+    if not report.structurally_valid:
+        status = "rejected"
+    elif report.candidate_missing_bars or report.irregular_intervals:
+        status = "gap_review_required"
+    else:
+        status = "structural_checks_passed"
+    return {
+        "market_id": market_id,
+        "adapter_id": adapter_id,
+        "symbol": symbol,
+        "timeframe": timeframe.value,
+        "sample_limit": limit,
+        "sample_only": True,
+        "status": status,
+        "quality": asdict(report),
+        "execution_allowed": False,
     }

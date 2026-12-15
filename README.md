@@ -66,7 +66,7 @@ GitHub Actions bunları Ubuntu ve Windows Server 2022 üzerinde çalıştırır.
 | GET/PUT | `/api/risk`, `/api/risk/limits/{market}` | Risk limitleri |
 | POST | `/api/risk/kill-switch` | Global kill switch |
 | GET/POST | `/api/paper/accounts` | Paper hesaplar |
-| POST | `/api/paper/accounts/{id}/orders` | Paper emir (fiyat + `price_source` zorunlu) |
+| POST | `/api/paper/accounts/{id}/orders` | Paper emir (sunucu fiyatı zorunlu; istemci fiyatı isteğe bağlı beklenti) |
 | GET | `/api/paper/accounts/{id}/positions`, `/orders` | Defter |
 | GET | `/api/ai/integrations` | AI Academy entegrasyon durumu |
 | GET/POST | `/api/ai/models`, POST `/api/ai/models/{id}/train` | Model kayıt / eğitim |
@@ -81,6 +81,7 @@ Etkileşimli dokümantasyon: `http://127.0.0.1:8710/docs`.
   `mode: "live"` içeren emir 403 döner.
 * Ücretli API kullanılmaz. Hyperliquid eklenmez.
 * API anahtarları/şifreler yalnızca git'e girmeyen `.env` dosyasında tutulur.
-* ALODBE 2.0 yalnızca kendi `var/alodbe.db` dosyasını kullanır; eski veritabanlarına dokunmaz.
+* ALODBE 2.0 kendi `var/alodbe.db` dosyasına yazar; isteğe bağlı yerel V131 arşivini salt okunur kullanır. Eski veritabanlarına yazmaz.
+* Geçmiş veri aktarımı ve piyasa ayrımı: [V131 arşiv rehberi](docs/V131_HISTORY.md).
 
 Ayrıntılı mimari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

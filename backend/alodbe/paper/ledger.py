@@ -197,6 +197,8 @@ class PaperLedger:
         *,
         quote: ExecutionQuote | None = None,
     ) -> OrderResult:
+        if engine.id == "binance_futures":
+            raise DataSourceError("binance_execution_managed_by_etre")
         if quote is None:
             raise DataSourceError("execution_quote_required")
         return self._record_order(account_id, engine, order, quote=quote)

@@ -23,6 +23,8 @@ from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
 from alodbe.data.quotes import ExecutionQuote, validate_quote
 from alodbe.markets.base import MarketEngine, OrderRequest
+from alodbe.markets.bealod_intents import BealodPaperIntent
+from alodbe.markets.bealod_strategy import LEGACY_FEE, LEGACY_STOP_LOSS, LEGACY_TAKE_PROFIT
 from alodbe.risk.manager import RiskManager
 from alodbe.risk.models import AccountSnapshot, PositionView, RiskDecision
 
@@ -188,6 +190,43 @@ class PaperLedger:
             realized_today=realized_today,
         )
 
+    def _validate_bealod_account(
+        self, conn: sqlite3.Connection, account: sqlite3.Row, intent: BealodPaperIntent
+    ) -> None:
+        q = intent.quote
+        account_id = account["id"]
+        if _d(account["fee_bps"]) != LEGACY_FEE * BPS:
+            raise LedgerError("bealod_account_requires_30_bps_fee")
+        duplicate = conn.execute(
+            "SELECT 1 FROM bealod_paper_intents WHERE account_id=? AND "
+            "(intent_key=? OR (source_id=? AND quote_ref=?))",
+            (account_id, intent.key(), q.source_id, q.quote_ref),
+        ).fetchone()
+        if duplicate is not None:
+            raise DataSourceError("duplicate_bealod_paper_intent")
+        pos = conn.execute(
+            "SELECT quantity,avg_price FROM paper_positions WHERE account_id=? AND symbol=?",
+            (account_id, q.mint),
+        ).fetchone()
+        current = _d(pos["quantity"]) if pos else Decimal(0)
+        if current != intent.expected_quantity:
+            raise DataSourceError("bealod_position_changed")
+        if q.side == "sell":
+            prior = conn.execute(
+                "SELECT i.pair_address,i.quote_mint FROM bealod_paper_intents i "
+                "JOIN paper_orders o ON o.id=i.order_id "
+                "WHERE i.account_id=? AND i.mint=? AND o.side='buy' AND o.status='filled' "
+                "ORDER BY o.id DESC LIMIT 1",
+                (account_id, q.mint),
+            ).fetchone()
+            if prior is None or tuple(prior) != (q.pair_address, q.quote_mint):
+                raise DataSourceError("bealod_position_pool_mismatch")
+            change = q.paper_price() / _d(pos["avg_price"]) - 1
+            if intent.reason == "TAKE_PROFIT" and change < LEGACY_TAKE_PROFIT:
+                raise DataSourceError("bealod_take_profit_not_reached")
+            if intent.reason == "STOP_LOSS" and change > -LEGACY_STOP_LOSS:
+                raise DataSourceError("bealod_stop_loss_not_reached")
+
     # --- orders ------------------------------------------------------------------
     def place_order(
         self,
@@ -199,9 +238,19 @@ class PaperLedger:
     ) -> OrderResult:
         if engine.id == "binance_futures":
             raise DataSourceError("binance_execution_managed_by_etre")
+        if engine.id == "bealod_solana":
+            raise DataSourceError("bealod_execution_requires_size_quote")
         if quote is None:
             raise DataSourceError("execution_quote_required")
         return self._record_order(account_id, engine, order, quote=quote)
+
+    def place_bealod_order(
+        self, account_id: int, engine: MarketEngine, intent: BealodPaperIntent
+    ) -> OrderResult:
+        if engine.id != "bealod_solana" or engine.spec.quote_currency != "USD":
+            raise DataSourceError("bealod_engine_identity_mismatch")
+        order, quote = intent.validate(self._clock.now())
+        return self._record_order(account_id, engine, order, quote=quote, bealod=intent)
 
     def _record_order(
         self,
@@ -210,6 +259,7 @@ class PaperLedger:
         order: OrderRequest,
         *,
         quote: ExecutionQuote | None = None,
+        bealod: BealodPaperIntent | None = None,
     ) -> OrderResult:
         # Private accounting primitive. Only isolated offline tests may omit a quote.
         order = engine.validate_order(order)  # raises LiveTradingForbiddenError / validation
@@ -228,6 +278,13 @@ class PaperLedger:
                 raise LedgerError(
                     f"account {account_id} belongs to {account['market_id']}, not {engine.id}"
                 )
+            if account["currency"] != engine.spec.quote_currency:
+                raise LedgerError("account_currency_mismatch_explicit_migration_required")
+            if bealod is not None:
+                checked_order, checked_quote = bealod.validate(now)
+                if order != checked_order or quote != checked_quote:
+                    raise DataSourceError("bealod_intent_quote_mismatch")
+                self._validate_bealod_account(conn, account, bealod)
             snapshot = self._snapshot(conn, account, ZoneInfo(engine.spec.timezone))
             decision = self._risk.check(
                 engine, order, snapshot, at=now, limits=limits, kill_switch=kill_switch
@@ -257,6 +314,25 @@ class PaperLedger:
                 ),
             )
             order_id = cur.lastrowid
+            if bealod is not None:
+                q = bealod.quote
+                conn.execute(
+                    "INSERT INTO bealod_paper_intents VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        account_id,
+                        bealod.key(),
+                        order_id,
+                        q.mint,
+                        q.pair_address,
+                        q.quote_mint,
+                        q.source_id,
+                        q.quote_ref,
+                        utc_iso(q.observed_at),
+                        utc_iso(bealod.signal_at) if bealod.signal_at is not None else None,
+                        str(q.average_price_usd),
+                        bealod.reason,
+                    ),
+                )
             if not decision.approved:
                 return OrderResult(order_id, status, decision)
 

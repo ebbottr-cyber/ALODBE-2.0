@@ -393,3 +393,33 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - Tests use controlled fixture health responses; real office TLS and the
   existing runtime are not exercised. No new LLM or VPS service changes.
 - V2.0.008 follow-up: pin Plotly 5.24.1 for VectorBT 0.28.1 import compatibility.
+
+
+### V2.0.010-A — unified terminal overview
+
+- Default authenticated home uses one /api/dashboard request per 15 seconds.
+  Desktop sidebar, mobile top-left expandable menu, and separate Hisse
+  Araştırma, Paper, Data Center, AI Academy, AI Office, Risk and System views.
+  Existing PWA API no-cache and memory-only operator authentication retained.
+- Internal Paper accounting read in one SQLite read transaction. Decimal
+  equity, cash, open positions and cumulative P/L relative to initial cash,
+  grouped by actual currency, using last-fill marks only. No FX conversion
+  or invented live or daily valuation. Display up to 100 open positions;
+  totals cover all internal positions. External ETRE report is displayed
+  separately, never added to internal totals. Reports across subsystems
+  are not an atomic cross-service snapshot.
+- AI health is integration availability and job counts, not inferred model
+  performance. ETRE, BEALOD and office show actual reported status and
+  explicit execution/verification boundaries.
+- Local news file: var/news-snapshot.json (operator-supplied only). Schema
+  alodbe.news_snapshot.v1 with source, permission_ref, updated_at (aware ISO
+  timestamp), items containing title, publisher, HTTPS url, published_at.
+  Maximum 256 KiB/50 input rows, 20 display items, snapshot at most 30 minutes
+  old, articles at most 3 days old at snapshot time. Invalid or stale inputs
+  display no articles. Permission reference is not independent authorization
+  verification. No automatic news collector or live price feed is installed.
+- API authentication, currency accounting, news validity, empty states,
+  navigation and no fabricated data tests added. Browser/device visual QA and
+  actual runtime data, automatic news and current valuation remain pending.
+- Plotly-pinned VectorBT and Nautilus CI passed both Windows and Ubuntu in
+  run 49490841104. No VPS changes or real order activation.

@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from alodbe import __version__
 from alodbe.api.routes import ai, data, health, markets, paper, risk
 from alodbe.config import Settings, get_settings
+from alodbe.core.auth import install_auth, validate_auth_settings
 from alodbe.core.safety import LiveTradingForbiddenError
 from alodbe.services import Services, build_services
 
@@ -27,6 +28,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         # Refuse to start rather than silently ignoring the request.
         raise LiveTradingForbiddenError("ALODBE_LIVE_TRADING was set")
 
+    validate_auth_settings(settings.host, settings.access_token)
+    assert settings.access_token is not None
+    if services is not None and services.settings != settings:
+        raise RuntimeError("service settings mismatch")
     svc = services or build_services(settings)
 
     @asynccontextmanager
@@ -34,13 +39,21 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         yield
         svc.close()
 
-    app = FastAPI(title="ALODBE 2.0", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="ALODBE 2.0",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.services = svc
+    install_auth(app, settings.access_token)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_methods=["GET", "POST", "PUT"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
     for module in (health, markets, risk, paper, ai, data):
         app.include_router(module.router)

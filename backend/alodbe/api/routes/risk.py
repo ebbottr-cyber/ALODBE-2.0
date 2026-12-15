@@ -19,6 +19,9 @@ class KillSwitchBody(BaseModel):
 def overview(services: Svc) -> dict:
     return {
         "kill_switch_active": services.risk.kill_switch_active(),
+        "kill_switch_scope": "alodbe_internal_paper_only",
+        "external_markets": ["binance_futures"],
+        "external_risk_linked": False,
         "limits": {
             e.id: services.risk.get_limits(e.id).model_dump(mode="json")
             for e in services.markets.all()
@@ -35,6 +38,8 @@ def get_limits(market_id: str, services: Svc) -> dict:
 @router.put("/limits/{market_id}")
 def put_limits(market_id: str, body: RiskLimits, services: Svc) -> dict:
     engine = get_engine(services, market_id)
+    if engine.id == "binance_futures":
+        raise HTTPException(status_code=409, detail="etre_external_risk_not_linked")
     try:
         return services.risk.set_limits(engine, body).model_dump(mode="json")
     except ValueError as exc:

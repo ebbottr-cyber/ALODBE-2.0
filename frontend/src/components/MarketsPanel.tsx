@@ -36,6 +36,34 @@ function EtreObservation() {
   );
 }
 
+function BealodObservation() {
+  const { data, error } = useApi(api.bealodShadow, 10000);
+  return (
+    <div>
+      <h3>BEALOD SMA 3/5</h3>
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p>Gözlem durumu yükleniyor…</p>}
+      {data && !error && (
+        <>
+          <p>Tarayıcı: {data.worker_running ? "Çalışıyor" : "Kapalı"} · Kaynak: {data.source_configured ? "Yapılandırıldı" : "Bağlı değil"}</p>
+          <dl>
+            <dt>Azami açık pozisyon</dt><dd>{data.max_open_positions}</dd>
+            <dt>Referans işlem bütçesi</dt><dd>{data.reference_entry_budget_usd} USD</dd>
+            <dt>İzlenen mint</dt><dd>{data.watches.length}</dd>
+          </dl>
+          {data.watches.map((w) => (
+            <div key={w.mint}>
+              <p title={w.mint}>{w.mint.slice(0, 8)}… · {w.decision.state}</p>
+              <p className="hint">{w.decision.reason} · {w.decision.observations} gözlem</p>
+            </div>
+          ))}
+          <p className="hint">Yalnızca gözlem ve araştırma sinyali. İşlem yürütme kapalı.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function MarketsPanel() {
   const { data, error } = useApi(api.markets, 60000);
   if (error) return <p className="error">{error}</p>;
@@ -58,6 +86,7 @@ export function MarketsPanel() {
             <dt>Maks. kaldıraç</dt><dd>{m.max_leverage}x</dd>
           </dl>
           {m.id === "binance_futures" && <EtreObservation />}
+          {m.id === "bealod_solana" && <BealodObservation />}
           <ul className="notes">{m.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </article>
       ))}

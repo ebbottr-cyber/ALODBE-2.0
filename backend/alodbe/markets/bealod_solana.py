@@ -10,7 +10,7 @@ class BealodSolanaEngine(MarketEngine):
         id="bealod_solana",
         name="BEALOD Solana Meme Coin",
         asset_class=AssetClass.CRYPTO_SPOT_DEX,
-        quote_currency="SOL",
+        quote_currency="USD",
         timezone="UTC",
         session=None,
         supports_short=False,
@@ -21,6 +21,7 @@ class BealodSolanaEngine(MarketEngine):
         notes=(
             "Paper only. No wallet, no private key, no on-chain transaction.",
             "Symbols are SPL token mint addresses (base58, case-sensitive).",
+            "New paper accounts use USD; existing SOL accounts require explicit migration.",
         ),
     )
 

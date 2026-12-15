@@ -1,8 +1,12 @@
-from typing import Annotated
+from decimal import Decimal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from alodbe.api.deps import get_services
+from alodbe.data.base import DataSourceError
+from alodbe.data.quotes import validate_quote
+from alodbe.markets.base import OrderValidationError
 from alodbe.services import Services
 
 router = APIRouter(prefix="/api/data", tags=["data"])
@@ -26,3 +30,76 @@ def sources(services: Svc) -> list[dict]:
             }
         )
     return out
+
+
+@router.get("/observations")
+def observation_sources(services: Svc) -> dict:
+    return {
+        "binance_futures": {
+            "configured": services.binance_observations is not None,
+            "execution_enabled": False,
+        },
+        "bealod_solana": {
+            "configured": services.solana_observations is not None,
+            "execution_enabled": False,
+        },
+    }
+
+
+@router.get("/observations/binance/{symbol}")
+def observe_binance(symbol: str, side: Literal["buy", "sell"], services: Svc) -> dict:
+    provider = services.binance_observations
+    if provider is None:
+        raise HTTPException(status_code=503, detail="binance_observation_source_not_approved")
+    try:
+        engine = services.markets.get("binance_futures")
+        symbol = engine.normalize_symbol(symbol)
+        quote = provider.quote(symbol, side)
+        if quote.source_id != provider.source_id:
+            raise DataSourceError("quote_source_mismatch")
+        validate_quote(quote, engine.id, symbol, side, Decimal(0), services.clock.now())
+    except OrderValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DataSourceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "symbol": quote.symbol,
+        "side": quote.side,
+        "price": str(quote.price),
+        "currency": "USDT",
+        "available_quantity": str(quote.available_quantity),
+        "observed_at": quote.observed_at.isoformat(),
+        "source_id": quote.source_id,
+        "executable": False,
+    }
+
+
+@router.get("/observations/solana/{mint}")
+def observe_solana(mint: str, services: Svc) -> dict:
+    provider = services.solana_observations
+    if provider is None:
+        raise HTTPException(status_code=503, detail="solana_observation_source_not_approved")
+    try:
+        mint = services.markets.get("bealod_solana").normalize_symbol(mint)
+        pools = provider.observe(mint)
+    except OrderValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DataSourceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "mint": mint,
+        "executable": False,
+        "market_timestamp_verified": False,
+        "pools": [
+            {
+                "pair_address": p.pair_address,
+                "quote_mint": p.quote_mint,
+                "price_usd": str(p.price_usd) if p.price_usd is not None else None,
+                "price_sol": str(p.price_sol) if p.price_sol is not None else None,
+                "liquidity_usd": str(p.liquidity_usd) if p.liquidity_usd is not None else None,
+                "retrieved_at": p.retrieved_at.isoformat(),
+                "source_id": p.source_id,
+            }
+            for p in pools
+        ],
+    }

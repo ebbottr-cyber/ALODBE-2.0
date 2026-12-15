@@ -1,9 +1,10 @@
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from alodbe.ai.contracts import Capability, IntegrationUnavailableError
 from alodbe.api.deps import get_engine, get_services
 from alodbe.data.base import DataSourceError, Timeframe
 from alodbe.markets.base import AssetClass
@@ -54,6 +55,7 @@ def equity_research(
     fee_bps: Annotated[Decimal, Query(ge=0, le=1000)],
     slippage_bps: Annotated[Decimal, Query(ge=0, le=1000)],
     limit: Annotated[int, Query(ge=51, le=MAX_BARS)] = 500,
+    simulation_engine: Literal["native", "vectorbt", "nautilus"] = "native",
 ) -> dict:
     engine = get_engine(services, market_id)
     if engine.spec.asset_class is not AssetClass.EQUITY:
@@ -69,8 +71,34 @@ def equity_research(
         now = services.clock.now()
         # Do not include a potentially open daily candle.
         bars = adapter.fetch_candles(symbol, Timeframe.D1, end=now - timedelta(days=1), limit=limit)
-        report = research(engine, adapter.info.id, symbol, bars, now, config)
+        plan_orders: list[dict] = []
+        report = research(engine, adapter.info.id, symbol, bars, now, config, trade_plan=plan_orders)
+        if simulation_engine != "native" and report["status"] == "RESEARCH_COMPLETE":
+            integration = services.integrations.get(simulation_engine)
+            integration.ensure_ready(Capability.BACKTEST)
+            timestamps = [b.open_time.astimezone(UTC).isoformat() for b in bars]
+            indices = {stamp: index for index, stamp in enumerate(timestamps)}
+            plan = {
+                "timestamps": timestamps,
+                "opens": [str(b.open) for b in bars],
+                "closes": [str(b.close) for b in bars],
+                "orders": [
+                    {**o, "index": indices[o["simulated_open_utc"]]} for o in plan_orders
+                ],
+                "currency": engine.spec.quote_currency,
+                "initial_cash": str(config.initial_cash),
+                "fee_rate": str(config.fee_bps / Decimal(10000)),
+                "slippage_rate": str(config.slippage_bps / Decimal(10000)),
+            }
+            report["external_replay"] = integration.backtest(plan)
+    except IntegrationUnavailableError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (DataSourceError, ValueError, OSError, ArithmeticError) as exc:
         detail = "research_dataset_or_parameters_invalid"
         raise HTTPException(status_code=422, detail=detail) from exc
-    return {**report, "sample_limit": limit, "sample_only": True}
+    return {
+        **report,
+        "sample_limit": limit,
+        "sample_only": True,
+        "simulation_engine": simulation_engine,
+    }

@@ -36,8 +36,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        svc.close()
+        try:
+            svc.bealod_shadow.start()
+            yield
+        finally:
+            svc.close()
 
     app = FastAPI(
         title="ALODBE 2.0",

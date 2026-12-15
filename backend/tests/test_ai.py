@@ -22,7 +22,7 @@ def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(servi
     with pytest.raises(KeyError):
         services.integrations.get("freqai")
     for i in items:
-        implemented = {"lightgbm", "river", "qlib", "pytorch", "rl"}
+        implemented = EXPECTED
         assert i.adapter_implemented == (i.descriptor.id in implemented)
         expected = IntegrationStatus.NOT_INSTALLED
         if i.package_installed():
@@ -33,7 +33,10 @@ def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(servi
             )
         assert i.status() is expected
         if i.adapter_implemented:
-            assert i.descriptor.capabilities == (Capability.TRAIN,)
+            expected_capability = (
+                Capability.BACKTEST if i.descriptor.id in ("vectorbt", "nautilus") else Capability.TRAIN
+            )
+            assert i.descriptor.capabilities == (expected_capability,)
 
 
 def test_training_refused_for_unavailable_integration(services):

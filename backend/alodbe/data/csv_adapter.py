@@ -95,7 +95,7 @@ class CsvFileAdapter(DataSourceAdapter):
             if missing:
                 raise DataSourceError(f"{path.name}: missing columns {missing}")
             for lineno, row in enumerate(reader, start=2):
-                if lineno - 1 > MAX_CSV_ROWS + 1:
+                if lineno - 1 > MAX_CSV_ROWS:
                     raise DataSourceError("csv_row_limit")
                 try:
                     candle = Candle(

@@ -77,6 +77,8 @@ def place_order(account_id: int, body: OrderBody, services: Svc) -> dict:
     try:
         mode = TradingMode(body.mode)
         assert_paper_mode(mode, context="paper API")
+        if engine.id == "binance_futures":
+            raise HTTPException(status_code=503, detail="binance_execution_managed_by_etre")
         symbol = engine.normalize_symbol(body.symbol)
         quote = services.quotes.resolve(engine.id, symbol, body.side, body.quantity)
         # Clients may assert a price/source, but never choose the execution price.

@@ -150,9 +150,7 @@ def test_real_optional_library_training(services, algorithm):
         split.test
     ) == pytest.approx(metrics["test"]["brier_loss"])
     with services.db.transaction() as conn:
-        conn.execute(
-            "UPDATE ai_research_artifacts SET payload=? WHERE job_id=?", ("{}", job["id"])
-        )
+        conn.execute("UPDATE ai_research_artifacts SET payload=? WHERE job_id=?", ("{}", job["id"]))
     assert not services.training.artifact_metadata(job["id"])["integrity_verified"]
     if algorithm == "river":
         assert metrics["online_updates"] == metrics["train_rows"]

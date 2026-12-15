@@ -84,9 +84,7 @@ def equity_research(
                 "timestamps": timestamps,
                 "opens": [str(b.open) for b in bars],
                 "closes": [str(b.close) for b in bars],
-                "orders": [
-                    {**o, "index": indices[o["simulated_open_utc"]]} for o in plan_orders
-                ],
+                "orders": [{**o, "index": indices[o["simulated_open_utc"]]} for o in plan_orders],
                 "currency": engine.spec.quote_currency,
                 "initial_cash": str(config.initial_cash),
                 "fee_rate": str(config.fee_bps / Decimal(10000)),

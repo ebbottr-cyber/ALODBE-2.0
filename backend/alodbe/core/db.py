@@ -136,6 +136,26 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        3,
+        """
+        CREATE TABLE bealod_shadow_samples (
+            mint TEXT NOT NULL,
+            pair_address TEXT NOT NULL,
+            quote_mint TEXT NOT NULL,
+            retrieved_utc TEXT NOT NULL,
+            price_usd TEXT NOT NULL,
+            liquidity_usd TEXT,
+            PRIMARY KEY (mint, pair_address, quote_mint, retrieved_utc)
+        );
+
+        CREATE TABLE bealod_shadow_attempts (
+            mint TEXT PRIMARY KEY,
+            attempted_utc TEXT NOT NULL,
+            status TEXT NOT NULL
+        );
+        """,
+    ),
 ]
 
 

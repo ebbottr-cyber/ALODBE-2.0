@@ -73,6 +73,19 @@ jobs:
           "$py" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.10.0"
           "$py" -m pip install -e ".[dev,ai-torch,ai-rl]"
           "$py" -m pytest tests/test_supervised.py -k "pytorch or rl"
+      - name: Test actual VectorBT and Nautilus research replays
+        shell: bash
+        run: |
+          for engine in vectorbt nautilus; do
+            python -m venv ".sim-${engine}-ci"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              py=".sim-${engine}-ci/Scripts/python.exe"
+            else
+              py=".sim-${engine}-ci/bin/python"
+            fi
+            "$py" -m pip install -e ".[dev,ai-${engine}]"
+            ALODBE_REQUIRE_SIMULATION="$engine" "$py" -m pytest tests/test_external_simulation.py
+          done
 
   frontend:
     runs-on: ubuntu-latest

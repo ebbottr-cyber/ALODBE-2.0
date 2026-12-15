@@ -256,10 +256,17 @@ class TrainingService:
             self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden
             log.exception("training job %s failed", job_id)
-            self._update_job(
-                job_id, status="failed", error=str(exc), finished_at=utc_iso(self._clock.now())
-            )
-            self._models.set_status(model["id"], "failed", metrics=None, artifact_path=None)
+            now = utc_iso(self._clock.now())
+            with self._db.transaction() as conn:
+                conn.execute(
+                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? WHERE id=?",
+                    (str(exc), now, job_id),
+                )
+                conn.execute(
+                    "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
+                    "updated_at=? WHERE id=?",
+                    (now, model["id"]),
+                )
             return
 
     def _finish_success(self, job_id: int, model_id: int, result: TrainingResult) -> None:
@@ -270,9 +277,7 @@ class TrainingService:
             format_id = artifact.get("format")
             if format_id not in ("lightgbm_native_text_v1", "river_logistic_snapshot_v1"):
                 raise ValueError("unsupported_research_artifact_format")
-            payload = json.dumps(
-                artifact, sort_keys=True, separators=(",", ":"), allow_nan=False
-            )
+            payload = json.dumps(artifact, sort_keys=True, separators=(",", ":"), allow_nan=False)
             encoded = payload.encode("utf-8")
             if not 0 < len(encoded) <= 8 * 1024 * 1024:
                 raise ValueError("research_artifact_size_limit")

@@ -252,3 +252,23 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   Optional library training tests are required after installing ML extras.
   Actual historical-data training and VPS RAM measurements remain pending.
 - FreqAI remains removed; ETRE and BEALOD execution boundaries unchanged.
+
+
+### V2.0.005-B — persistent research snapshots and Academy controls
+
+- LightGBM native model text and River frozen scaler/linear coefficients
+  are stored as non-pickle research snapshots in the new SQLite database.
+  Each training job retains its own payload, SHA-256 and byte count.
+  River snapshot is for frozen evaluation only, not resumable online training.
+- A successful job, model metrics and snapshot commit together; failure
+  updates job/model together. The artifact metadata endpoint recalculates
+  integrity and does not expose raw model contents.
+- Academy UI registers model versions, submits a bounded local daily equity
+  training job, shows recent job metrics and explicitly verifies artifact integrity.
+- No model activation, prediction endpoint, live online updates, automatic
+  execution or model import/deserialization from user files. A baseline pass
+  remains a diagnostic result. Actual historical training and resource
+  measurements on the VPS are pending. Interrupted-job recovery requires
+  further work. Qlib is not yet implemented.
+- CI installs real LightGBM/River packages and requires library tests on both
+  Windows and Ubuntu. Fixture snapshot round-trip and corruption tests added.

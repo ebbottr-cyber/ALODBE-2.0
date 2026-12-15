@@ -12,6 +12,7 @@ from alodbe.core.db import Database
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
+from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
 from alodbe.paper.ledger import PaperLedger
@@ -49,6 +50,9 @@ def build_services(
     data_sources = DataSourceRegistry()
     # Local CSV directory: free, offline, user-supplied data. Empty until files are added.
     data_sources.register(CsvFileAdapter(settings.data_dir / "csv", markets=MARKET_IDS))
+    archive = settings.data_dir / "history" / ARCHIVE_FILENAME
+    for market_id in MARKET_IDS:
+        data_sources.register(V131ArchiveAdapter(archive, market_id))
     markets = MarketRegistry(data_sources)
     risk = RiskManager(db, clock)
     ledger = PaperLedger(db, risk, clock)

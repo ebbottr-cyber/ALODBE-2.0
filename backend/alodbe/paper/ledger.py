@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
+from alodbe.data.base import DataSourceError
+from alodbe.data.quotes import ExecutionQuote, validate_quote
 from alodbe.markets.base import MarketEngine, OrderRequest
 from alodbe.risk.manager import RiskManager
 from alodbe.risk.models import AccountSnapshot, PositionView, RiskDecision
@@ -188,13 +190,24 @@ class PaperLedger:
 
     # --- orders ------------------------------------------------------------------
     def place_order(
-        self, account_id: int, engine: MarketEngine, order: OrderRequest
+        self,
+        account_id: int,
+        engine: MarketEngine,
+        order: OrderRequest,
+        *,
+        quote: ExecutionQuote | None = None,
     ) -> OrderResult:
+        # Runtime callers must resolve a server quote. The no-quote path is retained
+        # as a low-level primitive for isolated offline accounting/backtest tests.
         order = engine.validate_order(order)  # raises LiveTradingForbiddenError / validation
         with self._db.transaction() as conn:
             # Read the clock, risk configuration and account inside one write lock.
             now = self._clock.now()
             now_iso = utc_iso(now)
+            if quote is not None:
+                validate_quote(quote, engine.id, order.symbol, order.side, order.quantity, now)
+                if order.price != quote.price or order.price_source != quote.source_id:
+                    raise DataSourceError("execution_quote_mismatch")
             limits = self._risk.get_limits(engine.id, conn=conn)
             kill_switch = self._risk.kill_switch_active(conn=conn)
             account = self._account_row(conn, account_id)

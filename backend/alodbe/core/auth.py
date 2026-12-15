@@ -1,0 +1,64 @@
+"""Single-operator bearer authentication. No unauthenticated development bypass."""
+
+from __future__ import annotations
+
+import hmac
+import re
+
+from fastapi import FastAPI, Request
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
+
+
+def validate_auth_settings(host: str, token: str | None) -> None:
+    if host not in ("127.0.0.1", "::1"):
+        raise RuntimeError("ALODBE_HOST must be loopback; use an authenticated TLS proxy")
+    if token is None or not _TOKEN_PATTERN.fullmatch(token):
+        raise RuntimeError("ALODBE_ACCESS_TOKEN must be a 32-128 character URL-safe secret")
+
+
+class ApiAuthMiddleware:
+    def __init__(self, app: ASGIApp, token: str) -> None:
+        self.app = app
+        self.expected = ("Bearer " + token).encode("ascii")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        if path != "/api" and not path.startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+
+        public_health = path == "/api/health" and scope["method"] in ("GET", "HEAD")
+        headers = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+        if not public_health and (
+            len(headers) != 1 or not hmac.compare_digest(headers[0], self.expected)
+        ):
+            response = JSONResponse(
+                {"detail": "authentication_required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
+            )
+            await response(scope, receive, send)
+            return
+
+        async def no_store(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [
+                    (k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"
+                ] + [(b"cache-control", b"no-store")]
+            await send(message)
+
+        await self.app(scope, receive, no_store)
+
+
+def install_auth(app: FastAPI, token: str) -> None:
+    app.add_middleware(ApiAuthMiddleware, token=token)
+
+    @app.get("/api/auth/verify", include_in_schema=False)
+    def verify(_: Request) -> Response:
+        return Response(status_code=204)

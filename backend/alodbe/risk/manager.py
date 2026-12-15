@@ -32,9 +32,7 @@ class RiskManager:
         if conn is None:
             with self._db.connection() as read_conn:
                 return self.kill_switch_active(read_conn)
-        row = conn.execute(
-            "SELECT value FROM settings WHERE key=?", (KILL_SWITCH_KEY,)
-        ).fetchone()
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (KILL_SWITCH_KEY,)).fetchone()
         return bool(row and json.loads(row["value"]))
 
     def set_kill_switch(self, active: bool) -> None:
@@ -46,9 +44,7 @@ class RiskManager:
                 (KILL_SWITCH_KEY, json.dumps(active), utc_iso(self._clock.now())),
             )
 
-    def get_limits(
-        self, market_id: str, conn: sqlite3.Connection | None = None
-    ) -> RiskLimits:
+    def get_limits(self, market_id: str, conn: sqlite3.Connection | None = None) -> RiskLimits:
         if conn is None:
             with self._db.connection() as read_conn:
                 return self.get_limits(market_id, read_conn)

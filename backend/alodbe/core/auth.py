@@ -12,17 +12,24 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 
 
-def validate_auth_settings(host: str, token: str | None) -> None:
+def validate_auth_settings(
+    host: str, token: str | None, office_token: str | None = None
+) -> None:
     if host not in ("127.0.0.1", "::1"):
         raise RuntimeError("ALODBE_HOST must be loopback; use an authenticated TLS proxy")
     if token is None or not _TOKEN_PATTERN.fullmatch(token):
         raise RuntimeError("ALODBE_ACCESS_TOKEN must be a 32-128 character URL-safe secret")
+    if office_token is not None and (
+        not _TOKEN_PATTERN.fullmatch(office_token) or hmac.compare_digest(token, office_token)
+    ):
+        raise RuntimeError("ALODBE_OFFICE_READ_TOKEN must be a distinct URL-safe secret")
 
 
 class ApiAuthMiddleware:
-    def __init__(self, app: ASGIApp, token: str) -> None:
+    def __init__(self, app: ASGIApp, token: str, office_token: str | None = None) -> None:
         self.app = app
         self.expected = ("Bearer " + token).encode("ascii")
+        self.office_expected = ("Bearer " + office_token).encode("ascii") if office_token else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -38,9 +45,15 @@ class ApiAuthMiddleware:
 
         public_health = path == "/api/health" and scope["method"] in ("GET", "HEAD")
         headers = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
-        if not public_health and (
-            len(headers) != 1 or not hmac.compare_digest(headers[0], self.expected)
-        ):
+        operator = len(headers) == 1 and hmac.compare_digest(headers[0], self.expected)
+        office_reader = (
+            len(headers) == 1
+            and self.office_expected is not None
+            and scope["method"] == "GET"
+            and path == "/api/office/snapshot"
+            and hmac.compare_digest(headers[0], self.office_expected)
+        )
+        if not public_health and not operator and not office_reader:
             response = JSONResponse(
                 {"detail": "authentication_required"},
                 status_code=401,
@@ -59,8 +72,8 @@ class ApiAuthMiddleware:
         await self.app(scope, receive, no_store)
 
 
-def install_auth(app: FastAPI, token: str) -> None:
-    app.add_middleware(ApiAuthMiddleware, token=token)
+def install_auth(app: FastAPI, token: str, office_token: str | None = None) -> None:
+    app.add_middleware(ApiAuthMiddleware, token=token, office_token=office_token)
 
     @app.get("/api/auth/verify", include_in_schema=False)
     def verify() -> Response:

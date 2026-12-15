@@ -5,7 +5,8 @@ gets one :class:`AIIntegration` with a static descriptor and a runtime status.
 
 Honesty rules:
 * Status is derived from facts: is the Python package importable, and is an adapter that
-  actually drives it implemented? Nothing is reported as active unless both are true.
+  actually drives it implemented? READY means eligible for the declared operations,
+  not that a model is trained, persisted or authorized to trade.
 * Heavy packages are optional extras; detection uses ``importlib.util.find_spec`` on the
   top-level module only, so nothing heavy is imported at startup.
 """
@@ -62,7 +63,7 @@ class TrainingDataset:
 
 @dataclass(frozen=True, slots=True)
 class TrainingResult:
-    metrics: dict[str, float]
+    metrics: dict[str, Any]
     artifact_path: str | None = None
 
 

@@ -139,6 +139,7 @@ def test_ai_endpoints(client):
         client.post("/api/ai/models", json={"name": "x", "integration": "nope"}).status_code == 404
     )
     assert client.get("/api/ai/jobs").json() == []
+    assert client.get("/api/ai/jobs/999/artifact").status_code == 404
 
 
 def test_data_sources(client):

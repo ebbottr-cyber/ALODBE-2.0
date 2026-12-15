@@ -1,4 +1,4 @@
-import type { AIIntegration, DataQuality, DataSourceStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AIIntegration, DataQuality, DataSourceStatus, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -57,6 +57,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<HealthDetailed>("/api/health/detailed"),
   markets: () => request<Market[]>("/api/markets"),
+  etreStatus: () => request<EtreStatus>("/api/markets/binance_futures/etre"),
   risk: () => request<RiskOverview>("/api/risk"),
   setKillSwitch: (active: boolean) =>
     request<{ kill_switch_active: boolean }>("/api/risk/kill-switch", {

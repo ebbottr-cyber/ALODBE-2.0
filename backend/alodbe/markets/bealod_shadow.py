@@ -227,7 +227,9 @@ class BealodShadow:
                     or not samples
                     or _utc(samples[-1].retrieved_at) < attempt["attempted_utc"]
                 ):
-                    decision = ObservationDecision("HOLD", "NO_SUCCESSFUL_LATEST_SCAN", len(samples))
+                    decision = ObservationDecision(
+                        "HOLD", "NO_SUCCESSFUL_LATEST_SCAN", len(samples)
+                    )
                 else:
                     decision = assess(samples, now)
                 results.append(

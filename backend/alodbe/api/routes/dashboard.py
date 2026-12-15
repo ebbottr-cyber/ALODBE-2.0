@@ -126,6 +126,7 @@ def overview(services: Svc) -> dict:
         ],
         "etre": read_etre_status(services.settings.etre_status_file, now),
         "bealod": services.bealod_shadow.status(),
+        "research_resources": services.research_gate.status(),
         "academy": {
             "integrations": integrations,
             "jobs": {k: jobs.get(k, 0) for k in ("queued", "running", "succeeded", "failed")},

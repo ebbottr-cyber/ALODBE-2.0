@@ -173,35 +173,43 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  ALODBE-V2.0.015-AutoPaper-Update.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.sha256') -Encoding ascii
           $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.commit') -Encoding ascii
-      - name: Build the installed V2.0.014 package (update baseline)
+      - name: Build the installed VPS release package (update baseline)
         shell: bash
         env:
           TOKEN: ${{ github.token }}
-          # V2.0.014 release commit; its tree equals the installed PR merge commit.
-          OLD_COMMIT: 765410c581ebdacefe754cf7ba3de59b93a2900a4ecea8f23a39984d4a6aa1e0
+          # Commit installed on the VPS (V2.0.014, PR #1 merge; tree equals 765410c).
+          OLD_COMMIT: fc808d04837b96c6718948f0ed76b15740213936695133771620b92323ed1005
         run: |
+          set -euo pipefail
           git fetch -q --depth=1 --no-tags \
             "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "$OLD_COMMIT"
           git worktree add -q --detach "$RUNNER_TEMP/old-release" "$OLD_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/old-release" rev-parse HEAD)" = "$OLD_COMMIT"
           cd "$RUNNER_TEMP/old-release/frontend"
           npm ci
           npm run build
           cd ..
-          python -I -B scripts/package_windows.py --output "$RUNNER_TEMP/ALODBE-V2.0.014.zip" --commit "$OLD_COMMIT"
-      - name: Test in-place update from V2.0.014 (backup, migration, rollback)
+          python -I -B scripts/package_windows.py --output "$RUNNER_TEMP/ALODBE-V2.0.014-installed.zip" --commit "$OLD_COMMIT"
+      - name: Test in-place FULL-profile update from the VPS release (data, rollback)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
           $python = (Get-Command python.exe).Source
           $log = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-windows-update-test.log'
-          & ./scripts/test_windows_update.ps1 -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.014.zip') `
-            -OldCommit '765410c581ebdacefe754cf7ba3de59b93a2900a4ecea8f23a39984d4a6aa1e0' `
+          # Separate process: its exit code is the test result, checked explicitly below.
+          & pwsh -NoProfile -NonInteractive -File ./scripts/test_windows_update.ps1 `
+            -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.014-installed.zip') `
+            -OldCommit 'fc808d04837b96c6718948f0ed76b15740213936695133771620b92323ed1005' `
             -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.zip') `
-            -Commit $commit -Python $python *>&1 | Tee-Object -FilePath $log
-          if (-not (Select-String -LiteralPath $log -Pattern 'WINDOWS_UPDATE_PASS' -SimpleMatch -Quiet)) {
-            throw 'WINDOWS_UPDATE_TEST_FAILED'
+            -Commit $commit -Python $python -Profile full 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
+          $testExit = $LASTEXITCODE
+          if ($testExit -ne 0) { throw "WINDOWS_UPDATE_TEST_FAILED_EXIT_$testExit" }
+          foreach ($marker in 'UPDATE_ROLLBACK_PASS','UPDATE_DATA_PRESERVED_PASS','UPDATED_FULL_PROFILE_PASS','WINDOWS_UPDATE_PASS') {
+            if (-not (Select-String -LiteralPath $log -Pattern $marker -SimpleMatch -Quiet)) { throw "MISSING_$marker" }
           }
+          exit 0
       - uses: actions/upload-artifact@v4
         with:
           name: alodbe-windows-tested-package

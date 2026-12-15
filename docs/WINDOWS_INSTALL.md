@@ -168,6 +168,11 @@ What it does, in order, and what it refuses:
    and database from the backup, reinstalls the old project and re-verifies
    the old manifest (`ROLLBACK_COMPLETE`).
 
+Windows CI runs this procedure on a full-profile install of the VPS release
+(`fc808d04…1005`) with fixture ledger rows written by that release, including a
+forced migration failure that must roll back, and then the combined
+full-profile tests in the updated install.
+
 Success ends with `UPDATE_PASS`. Nothing is activated: auto Paper remains an
 explicit per-market operator action. Then run `verify_windows.ps1`, enable the
 new choices with `configure_windows.ps1` if wanted, and start the backend.

@@ -72,7 +72,9 @@ def equity_research(
         # Do not include a potentially open daily candle.
         bars = adapter.fetch_candles(symbol, Timeframe.D1, end=now - timedelta(days=1), limit=limit)
         plan_orders: list[dict] = []
-        report = research(engine, adapter.info.id, symbol, bars, now, config, trade_plan=plan_orders)
+        report = research(
+            engine, adapter.info.id, symbol, bars, now, config, trade_plan=plan_orders
+        )
         if simulation_engine != "native" and report["status"] == "RESEARCH_COMPLETE":
             integration = services.integrations.get(simulation_engine)
             integration.ensure_ready(Capability.BACKTEST)
@@ -93,7 +95,9 @@ def equity_research(
             report["external_replay"] = integration.backtest(plan)
     except IntegrationUnavailableError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except (DataSourceError, ValueError, OSError, ArithmeticError) as exc:
+    except DataSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ValueError, OSError, ArithmeticError) as exc:
         detail = "research_dataset_or_parameters_invalid"
         raise HTTPException(status_code=422, detail=detail) from exc
     return {

@@ -70,9 +70,7 @@ def test_observations_disabled_by_default(client):
 
 
 def test_approved_observation_api_never_enables_execution(settings, clock):
-    cfg = replace(
-        settings, binance_observations_approved=True, solana_observations_approved=True
-    )
+    cfg = replace(settings, binance_observations_approved=True, solana_observations_approved=True)
     svc = build_services(cfg, clock=clock)
     svc.binance_observations = BinancePublicQuotes(
         fetch=lambda symbol: {

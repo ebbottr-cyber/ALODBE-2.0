@@ -200,7 +200,18 @@ export interface EquityResearch {
   }[];
 }
 
+export interface PortfolioResearchMetrics {
+  return_pct: number;
+  max_drawdown_pct: number;
+  trades: number;
+  open_position: boolean;
+  cash_reference_return_pct: number;
+  long_reference_return_pct: number;
+}
 export interface ResearchMetrics {
+  portfolio_validation?: PortfolioResearchMetrics;
+  portfolio_test?: PortfolioResearchMetrics;
+  training_steps?: number;
   algorithm?: string;
   dataset_sha256?: string;
   train_rows?: number;

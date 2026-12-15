@@ -159,7 +159,22 @@ export interface BealodShadowStatus {
   }[];
 }
 
+export interface ExternalReplay {
+  engine: "vectorbt" | "nautilus";
+  library_version: string;
+  execution_assumption: string;
+  reconciliation: "MATCH" | "DIFFERENCE";
+  mismatch_count: number;
+  mismatches: string[];
+  planned_orders: number;
+  simulated_fills: number;
+  fees_paid: string;
+  ending_equity_from_fills: string;
+  net_pnl_from_fills: string;
+}
 export interface EquityResearch {
+  simulation_engine?: "native" | "vectorbt" | "nautilus";
+  external_replay?: ExternalReplay;
   strategy: string;
   market_id: string;
   currency: string;

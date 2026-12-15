@@ -1,4 +1,4 @@
-import type { AIIntegration, DataQuality, DataSourceStatus, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -58,6 +58,7 @@ export const api = {
   health: () => request<HealthDetailed>("/api/health/detailed"),
   markets: () => request<Market[]>("/api/markets"),
   etreStatus: () => request<EtreStatus>("/api/markets/binance_futures/etre"),
+  bealodShadow: () => request<BealodShadowStatus>("/api/markets/bealod_solana/shadow"),
   risk: () => request<RiskOverview>("/api/risk"),
   setKillSwitch: (active: boolean) =>
     request<{ kill_switch_active: boolean }>("/api/risk/kill-switch", {

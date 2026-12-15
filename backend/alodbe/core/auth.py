@@ -5,9 +5,9 @@ from __future__ import annotations
 import hmac
 import re
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from starlette.responses import JSONResponse, Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 
@@ -29,6 +29,9 @@ class ApiAuthMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope["path"]
+        root = scope.get("root_path", "")
+        if root and path.startswith(root + "/"):
+            path = path[len(root) :]
         if path != "/api" and not path.startswith("/api/"):
             await self.app(scope, receive, send)
             return
@@ -46,7 +49,7 @@ class ApiAuthMiddleware:
             await response(scope, receive, send)
             return
 
-        async def no_store(message):
+        async def no_store(message: Message) -> None:
             if message["type"] == "http.response.start":
                 message["headers"] = [
                     (k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"
@@ -60,5 +63,5 @@ def install_auth(app: FastAPI, token: str) -> None:
     app.add_middleware(ApiAuthMiddleware, token=token)
 
     @app.get("/api/auth/verify", include_in_schema=False)
-    def verify(_: Request) -> Response:
+    def verify() -> Response:
         return Response(status_code=204)

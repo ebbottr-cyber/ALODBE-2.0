@@ -18,7 +18,7 @@ MAX_AGE_SECONDS = 20
 
 
 def _finite(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def read_etre_status(path: Path | None, now: datetime) -> dict:
@@ -56,7 +56,8 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
         if not isinstance(markets, list):
             raise ValueError("invalid_markets")
         rows = [
-            item for item in markets
+            item
+            for item in markets
             if isinstance(item, dict) and item.get("market") == "BINANCE_USDM"
         ]
         if len(rows) != 1:
@@ -67,8 +68,8 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
             or row.get("upstream_commit") != UPSTREAM_COMMIT
             or row.get("mode") != "PAPER"
             or row.get("real_orders_allowed") is not False
-            or type(row.get("entry_enabled")) is not bool
-            or type(row.get("killed")) is not bool
+            or not isinstance(row.get("entry_enabled"), bool)
+            or not isinstance(row.get("killed"), bool)
             or not isinstance(row.get("blocks"), list)
         ):
             raise ValueError("unexpected_worker_identity")
@@ -78,8 +79,14 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
         if summary.get("currency") != "USDT" or summary.get("id") != "etre_binance_usdm":
             raise ValueError("account_identity_mismatch")
         fields = (
-            "available", "locked_margin", "realized_pnl", "unrealized_pnl",
-            "funding_pnl", "fees_paid", "equity", "open_positions",
+            "available",
+            "locked_margin",
+            "realized_pnl",
+            "unrealized_pnl",
+            "funding_pnl",
+            "fees_paid",
+            "equity",
+            "open_positions",
         )
         values = {key: summary.get(key) for key in fields}
         if any(value is not None and not _finite(value) for value in values.values()):

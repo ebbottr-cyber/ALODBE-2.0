@@ -85,10 +85,11 @@ def test_invalid_or_insufficient_datasets_rejected():
         make_split(replace(dataset, candles=duplicate))
 
 
-@pytest.mark.parametrize("algorithm", ["lightgbm", "river"])
+@pytest.mark.parametrize("algorithm", ["lightgbm", "river", "qlib"])
 def test_real_optional_library_training(services, algorithm):
     if importlib.util.find_spec(algorithm) is None:
-        if os.environ.get("ALODBE_REQUIRE_ML_TESTS") == "1":
+        required = "ALODBE_REQUIRE_QLIB_TESTS" if algorithm == "qlib" else "ALODBE_REQUIRE_ML_TESTS"
+        if os.environ.get(required) == "1":
             pytest.fail(f"required ML package missing: {algorithm}")
         pytest.skip("optional ML library not installed")
     dataset = fixture_dataset()
@@ -136,6 +137,21 @@ def test_real_optional_library_training(services, algorithm):
         booster = lgb.Booster(model_str=artifact["model"])
         matrix = np.asarray([[s.x[f] for f in artifact["features"]] for s in split.test])
         probabilities = booster.predict(matrix, num_threads=1).tolist()
+    elif algorithm == "qlib":
+        assert metrics["external_qlib_data_used"] is False
+        assert metrics["score_semantics"] == "clipped_linear_score_not_calibrated_probability"
+        assert meta["format"] == "qlib_ridge_snapshot_v1"
+        probabilities = [
+            min(
+                1.0,
+                max(
+                    0.0,
+                    artifact["intercept"]
+                    + sum(sample.x[f] * artifact["weights"][f] for f in artifact["features"]),
+                ),
+            )
+            for sample in split.test
+        ]
     else:
         probabilities = []
         for sample in split.test:

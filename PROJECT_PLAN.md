@@ -158,3 +158,15 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   checks, conservative gap candidates and Academy dataset quality gates.
 - Authenticated Data Center panel shows sampled data quality. No holiday
   calendar or automatic online stock downloads yet.
+
+
+### V2.0.003-B — BEALOD observation strategy position limit
+
+- User-selected maximum: 5 simultaneous open positions for the BEALOD paper
+  account (previous legacy limit: 2). Lower operator limits remain valid.
+- The central risk layer rejects a sixth distinct open position even if a
+  larger limit is supplied. This does not limit closing an existing position.
+- Existing 100 USD reference entry budget and SMA 3/5, take-profit, stop-loss,
+  fee, slippage and observation freshness parameters remain unchanged.
+- Observation-based signals are not executable quotes. No live or automatic
+  paper fills have been enabled. Other market limits are unchanged.

@@ -12,10 +12,11 @@ export function MarketsPanel() {
         <article className="card" key={m.id} data-testid={`market-${m.id}`}>
           <h3>{m.name}</h3>
           <p>
-            <Badge value={m.state} />{" "}
+            Geçmiş veri: <Badge value={m.state} />{" "}
             <Badge value={m.is_24_7 || m.session_open_now ? "open" : "closed"} />
           </p>
           <dl>
+            <dt>İşlem fiyatı kaynağı</dt><dd>{m.execution_quote_configured ? "Yapılandırıldı (sağlık ayrıca doğrulanmalı)" : "Bağlı değil — işlem kapalı"}</dd>
             <dt>Para birimi</dt><dd>{m.quote_currency}</dd>
             <dt>Seans</dt>
             <dd>{m.session ? `${m.session.open.slice(0, 5)}–${m.session.close.slice(0, 5)} (${m.timezone})` : "7/24"}</dd>

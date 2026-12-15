@@ -93,3 +93,25 @@ def test_unclosed_and_duplicate_bars_are_rejected(services):
     assert report.unclosed_rows == 2
     assert report.duplicate_rows == 1
     assert not report.structurally_valid
+
+
+def test_quality_api_scopes_adapter_and_reports_observed_rows(client, services, series, tmp_path):
+    path = tmp_path / "update.csv"
+    path.write_text(HEADER + row(1) + row(2), encoding="utf-8")
+    import_update(services.db, services.clock, path, series, apply=True)
+    params = {
+        "market_id": "nasdaq",
+        "adapter_id": "updates_nasdaq",
+        "symbol": series.instrument_id,
+        "timeframe": "1d",
+        "limit": 1,
+    }
+    response = client.get("/api/data/quality", params=params)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "structural_checks_passed"
+    assert body["quality"]["rows"] == 1
+    assert body["sample_only"] and not body["execution_allowed"]
+    assert client.get("/api/data/quality", params={**params, "market_id": "nyse"}).status_code == 422
+    empty = client.get("/api/data/quality", params={**params, "symbol": "MISSING"}).json()
+    assert empty["status"] == "rejected" and empty["quality"]["rows"] == 0

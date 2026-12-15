@@ -42,8 +42,13 @@ class Candle:
     volume: Decimal
 
     def __post_init__(self) -> None:
-        if self.open_time.tzinfo is None:
+        if self.open_time.utcoffset() is None:
             raise ValueError("Candle.open_time must be timezone-aware")
+        prices = (self.open, self.high, self.low, self.close)
+        if not all(p.is_finite() and p > 0 for p in prices):
+            raise ValueError("Candle prices must be finite and positive")
+        if not self.volume.is_finite():
+            raise ValueError("Candle volume must be finite")
         if self.high < max(self.open, self.close, self.low):
             raise ValueError(f"Invalid candle for {self.symbol}: high below open/close/low")
         if self.low > min(self.open, self.close):

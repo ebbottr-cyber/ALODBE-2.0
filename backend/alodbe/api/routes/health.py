@@ -77,6 +77,7 @@ def detailed(services: Svc, response: Response) -> dict:
             1 for i in integrations if i["status"] == IntegrationStatus.READY.value
         ),
         "ai_office": services.office.state().value,
+        "research_resources": services.research_gate.status(),
         "runtime": {
             "python": sys.version.split()[0],
             "platform": platform.platform(),

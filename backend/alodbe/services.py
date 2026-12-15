@@ -79,7 +79,9 @@ def build_services(
         db=db,
         data_sources=data_sources,
         quotes=QuoteRegistry(clock),
-        binance_observations=BinancePublicQuotes() if settings.binance_observations_approved else None,
+        binance_observations=(
+            BinancePublicQuotes() if settings.binance_observations_approved else None
+        ),
         solana_observations=(
             SolanaPoolObservations(clock) if settings.solana_observations_approved else None
         ),

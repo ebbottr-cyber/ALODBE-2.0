@@ -79,11 +79,8 @@ def test_gap_candidates_exclude_overnight_and_daily(services):
     assert report.candidate_missing_bars == 1
     assert report.gap_scope == "same_regular_session"
     daily = [replace(bar, timeframe=Timeframe.D1) for bar in bars]
-    assert (
-        assess_candles(daily, "ABC", Timeframe.D1, services.clock.now(), engine)
-        .candidate_missing_bars
-        == 0
-    )
+    daily_report = assess_candles(daily, "ABC", Timeframe.D1, services.clock.now(), engine)
+    assert daily_report.candidate_missing_bars == 0
 
 
 def test_unclosed_and_duplicate_bars_are_rejected(services):

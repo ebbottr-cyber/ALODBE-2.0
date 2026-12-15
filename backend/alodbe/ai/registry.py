@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sqlite3
@@ -15,6 +16,7 @@ from alodbe.ai.contracts import (
     Capability,
     IntegrationUnavailableError,
     TrainingDataset,
+    TrainingResult,
 )
 from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
 from alodbe.ai.supervised import EQUITIES, MAX_BARS
@@ -251,6 +253,7 @@ class TrainingService:
                 candles=tuple(candles),
             )
             result = integration.train(model["params"], dataset)
+            self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden
             log.exception("training job %s failed", job_id)
             self._update_job(
@@ -258,15 +261,65 @@ class TrainingService:
             )
             self._models.set_status(model["id"], "failed", metrics=None, artifact_path=None)
             return
-        self._update_job(
-            job_id,
-            status="succeeded",
-            metrics=json.dumps(result.metrics),
-            finished_at=utc_iso(self._clock.now()),
+
+    def _finish_success(self, job_id: int, model_id: int, result: TrainingResult) -> None:
+        metrics = dict(result.metrics)
+        payload = None
+        artifact = result.research_artifact
+        if artifact is not None:
+            format_id = artifact.get("format")
+            if format_id not in ("lightgbm_native_text_v1", "river_logistic_snapshot_v1"):
+                raise ValueError("unsupported_research_artifact_format")
+            payload = json.dumps(
+                artifact, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
+            encoded = payload.encode("utf-8")
+            if not 0 < len(encoded) <= 8 * 1024 * 1024:
+                raise ValueError("research_artifact_size_limit")
+            digest = hashlib.sha256(encoded).hexdigest()
+            metrics.update(
+                artifact_persisted=True,
+                artifact_sha256=digest,
+                artifact_format=format_id,
+                artifact_bytes=len(encoded),
+                execution_authorized=False,
+            )
+        metrics_json = json.dumps(metrics, allow_nan=False)
+        now = utc_iso(self._clock.now())
+        with self._db.transaction() as conn:
+            if payload is not None:
+                conn.execute(
+                    "INSERT INTO ai_research_artifacts VALUES(?,?,?,?,?,?,?)",
+                    (job_id, model_id, format_id, payload, digest, len(encoded), now),
+                )
+            conn.execute(
+                "UPDATE ai_training_jobs SET status='succeeded',metrics=?,finished_at=? "
+                "WHERE id=?",
+                (metrics_json, now, job_id),
+            )
+            conn.execute(
+                "UPDATE ai_models SET status='trained',metrics=?,artifact_path=?,updated_at=? "
+                "WHERE id=?",
+                (metrics_json, result.artifact_path, now, model_id),
+            )
+
+    def artifact_metadata(self, job_id: int) -> dict[str, Any]:
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT job_id,model_id,format,sha256,byte_count,created_at,payload "
+                "FROM ai_research_artifacts WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"research artifact for job {job_id} not found")
+        result = dict(row)
+        raw = result.pop("payload").encode("utf-8")
+        result["integrity_verified"] = (
+            len(raw) == result["byte_count"]
+            and hashlib.sha256(raw).hexdigest() == result["sha256"]
         )
-        self._models.set_status(
-            model["id"], "trained", metrics=result.metrics, artifact_path=result.artifact_path
-        )
+        result["execution_authorized"] = False
+        return result
 
     def get_job(self, job_id: int) -> dict[str, Any]:
         with self._db.connection() as conn:

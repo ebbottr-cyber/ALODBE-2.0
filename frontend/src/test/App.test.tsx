@@ -118,4 +118,37 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Giriş yap" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
   });
+
+  it("opens data center and displays measured candle quality", async () => {
+    const sources = [{
+      id: "updates_nasdaq", name: "History", markets: ["nasdaq"], is_free: true,
+      requires_network: false, state: "ready", detail: "historical_updates_only",
+    }];
+    const report = {
+      market_id: "nasdaq", adapter_id: "updates_nasdaq", symbol: "XNAS:ABC", timeframe: "1d",
+      sample_limit: 1000, sample_only: true, status: "structural_checks_passed",
+      execution_allowed: false,
+      quality: {
+        rows: 2, first_open: "2026-01-01T00:00:00+00:00", last_open: "2026-01-02T00:00:00+00:00",
+        invalid_rows: 0, duplicate_rows: 0, out_of_order_rows: 0, unclosed_rows: 0,
+        candidate_missing_bars: 0, irregular_intervals: 0, gap_scope: "not_assessed_daily_or_unscoped",
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      if (url === "/api/health/detailed") return new Response(JSON.stringify(health));
+      if (url === "/api/data/sources") return new Response(JSON.stringify(sources));
+      if (url.startsWith("/api/data/quality?")) return new Response(JSON.stringify(report));
+      return new Response(null, { status: 404 });
+    }));
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Veri Merkezi" }));
+    await screen.findByRole("option", { name: "updates_nasdaq" });
+    fireEvent.change(screen.getByLabelText("Enstrüman kimliği"), { target: { value: "XNAS:ABC" } });
+    fireEvent.click(screen.getByRole("button", { name: "Veriyi kontrol et" }));
+    expect(await screen.findByText("Yapısal kontroller geçti")).toBeInTheDocument();
+    expect(screen.getByText(/tam veri veya işlem onayı değildir/)).toBeInTheDocument();
+  });
+
 });

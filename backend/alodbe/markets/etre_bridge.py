@@ -114,9 +114,7 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
         ):
             raise ValueError("unexpected_worker_identity")
         cycle = row.get("last_cycle")
-        cycle_fresh = bool(
-            _finite(cycle) and 0 <= now.timestamp() - cycle <= MAX_CYCLE_AGE_SECONDS
-        )
+        cycle_fresh = bool(_finite(cycle) and 0 <= now.timestamp() - cycle <= MAX_CYCLE_AGE_SECONDS)
         blocks = row["blocks"]
         entry_reported = row["entry_enabled"] and not row["killed"]
         summary = row.get("summary")

@@ -31,3 +31,8 @@ def get_market(market_id: str, services: Svc) -> dict:
 @router.get("/binance_futures/etre")
 def etre_status(services: Svc) -> dict:
     return read_etre_status(services.settings.etre_status_file, services.clock.now())
+
+
+@router.get("/bealod_solana/shadow")
+def bealod_shadow_status(services: Svc) -> dict:
+    return services.bealod_shadow.status()

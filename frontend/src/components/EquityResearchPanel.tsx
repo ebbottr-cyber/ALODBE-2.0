@@ -19,6 +19,9 @@ function number(value: string) {
 
 export function EquityResearchPanel() {
   const { data: sources, error: sourceError } = useApi(api.dataSources, 60000);
+  const { data: integrations } = useApi(api.integrations, 60000);
+  const [simulationEngine, setSimulationEngine] = useState("native");
+  const externalReady = (id: string) => Boolean(integrations?.some((i) => i.id === id && i.status === "ready" && i.capabilities.includes("backtest")));
   const [market, setMarket] = useState("bist");
   const [adapter, setAdapter] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -56,6 +59,7 @@ export function EquityResearchPanel() {
         entry_budget: budget,
         fee_bps: fee,
         slippage_bps: slippage,
+        simulation_engine: simulationEngine,
       }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Araştırma başarısız.");
@@ -83,6 +87,13 @@ export function EquityResearchPanel() {
             {local.map((s) => <option key={s.id} value={s.id}>{s.id} — {s.state}</option>)}
           </select>
         </label>
+        <label>Simülasyon motoru
+          <select value={simulationEngine} disabled={busy} onChange={(e) => { setSimulationEngine(e.target.value); clearReport(); }}>
+            <option value="native">ALODBE referans motoru</option>
+            <option value="vectorbt" disabled={!externalReady("vectorbt")}>VectorBT — karşılaştırma</option>
+            <option value="nautilus" disabled={!externalReady("nautilus")}>NautilusTrader — olay simülasyonu</option>
+          </select>
+        </label>
         <label>Enstrüman kimliği
           <input required maxLength={200} value={symbol} disabled={busy} onChange={(e) => { setSymbol(e.target.value); clearReport(); }} />
         </label>
@@ -99,7 +110,7 @@ export function EquityResearchPanel() {
           <input type="number" min="0" max="1000" step="any" required value={slippage} disabled={busy} onChange={(e) => { setSlippage(e.target.value); clearReport(); }} />
         </label>
         <p className="hint">100 baz puan = %1. Girilen maliyetler varsayımsal araştırma maliyetleridir.</p>
-        <button type="submit" disabled={busy || !selected}>{busy ? "Test ediliyor…" : "Geçmiş veri testini çalıştır"}</button>
+        <button type="submit" disabled={busy || !selected || (simulationEngine !== "native" && !externalReady(simulationEngine))}>{busy ? "Test ediliyor…" : "Geçmiş veri testini çalıştır"}</button>
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {report && (
@@ -132,6 +143,21 @@ export function EquityResearchPanel() {
                 </table>
               </div>
             </>
+          )}
+          {report.external_replay && (
+            <div>
+              <h3>{report.external_replay.engine} · {report.external_replay.library_version}</h3>
+              <dl>
+                <dt>Emir planıyla uyum</dt><dd>{report.external_replay.reconciliation === "MATCH" ? "Uyumlu" : "Fark var"}</dd>
+                <dt>Planlanan emir</dt><dd>{report.external_replay.planned_orders}</dd>
+                <dt>Simülasyon gerçekleşmesi</dt><dd>{report.external_replay.simulated_fills}</dd>
+                <dt>Gerçekleşmelerden hesaplanan değer</dt><dd>{number(report.external_replay.ending_equity_from_fills)} {report.currency}</dd>
+                <dt>Simüle edilen komisyon</dt><dd>{number(report.external_replay.fees_paid)} {report.currency}</dd>
+                <dt>Fark sayısı</dt><dd>{report.external_replay.mismatch_count}</dd>
+              </dl>
+              {report.external_replay.mismatches.map((m, i) => <p key={i} className="error">{m}</p>)}
+              <p className="hint">Aynı emir planının tekrar yürütülmesi; bağımsız strateji optimizasyonu değildir. Nautilus kotasyon ve derinlik varsayımları gerçek emir defteri verisi değildir.</p>
+            </div>
           )}
           <p className="hint">Veri kapsamı, kurumsal işlemler, tatil takvimi ve likidite doğrulanmamıştır. Bu sonuç bir işlem onayı veya gerçekleşmiş performans değildir.</p>
         </article>

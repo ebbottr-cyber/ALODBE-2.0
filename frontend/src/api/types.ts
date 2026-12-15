@@ -199,3 +199,44 @@ export interface EquityResearch {
     fee: string;
   }[];
 }
+
+export interface ResearchMetrics {
+  algorithm?: string;
+  dataset_sha256?: string;
+  train_rows?: number;
+  validation?: { accuracy: number; majority_accuracy: number; balanced_accuracy: number; brier_loss: number };
+  test?: { accuracy: number; majority_accuracy: number; balanced_accuracy: number; brier_loss: number };
+  baseline_gate?: "PASS" | "FAIL";
+  artifact_persisted?: boolean;
+  artifact_sha256?: string;
+  artifact_format?: string;
+  execution_authorized?: false;
+}
+export interface AcademyModel {
+  id: number;
+  name: string;
+  integration: string;
+  market_id: string | null;
+  version: number;
+  status: string;
+  metrics: ResearchMetrics | null;
+}
+export interface AcademyJob {
+  id: number;
+  model_id: number;
+  status: "queued" | "running" | "succeeded" | "failed";
+  dataset: { symbol: string; adapter_id: string; timeframe: string };
+  error: string | null;
+  metrics: ResearchMetrics | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export interface ResearchArtifact {
+  job_id: number;
+  model_id: number;
+  format: string;
+  sha256: string;
+  byte_count: number;
+  integrity_verified: boolean;
+  execution_authorized: false;
+}

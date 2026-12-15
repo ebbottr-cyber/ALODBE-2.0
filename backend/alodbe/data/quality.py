@@ -36,10 +36,7 @@ class QualityReport:
     @property
     def structurally_valid(self) -> bool:
         return self.rows > 0 and not (
-            self.invalid_rows
-            or self.duplicate_rows
-            or self.out_of_order_rows
-            or self.unclosed_rows
+            self.invalid_rows or self.duplicate_rows or self.out_of_order_rows or self.unclosed_rows
         )
 
 
@@ -81,7 +78,7 @@ def assess_candles(
         if stamp in seen:
             duplicates += 1
         seen.add(stamp)
-        if stamp + duration > now:
+        if stamp > now - duration:
             unclosed += 1
         if previous is not None:
             delta = stamp - previous

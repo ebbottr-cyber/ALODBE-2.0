@@ -30,8 +30,7 @@ def execute_replay(engine: str, plan: dict[str, Any]) -> dict[str, Any]:
         payload = json.dumps({**plan, "engine": engine}, allow_nan=False).encode("utf-8")
         if len(payload) > MAX_BYTES:
             raise DataSourceError("external_research_input_limit")
-        env = os.environ.copy()
-        env.pop("ALODBE_ACCESS_TOKEN", None)
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ALODBE_")}
         env.update(
             OMP_NUM_THREADS="1",
             OPENBLAS_NUM_THREADS="1",

@@ -60,6 +60,10 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
           <div className="ai-status-list">{academy.integrations.map((i) => <div key={i.id}><span>{i.id}</span><Badge value={i.status}/></div>)}</div>
           <dl><dt>Bekleyen eğitim</dt><dd>{academy.jobs.queued}</dd><dt>Çalışan eğitim</dt><dd>{academy.jobs.running}</dd><dt>Tamamlanan görev</dt><dd>{academy.jobs.succeeded}</dd><dt>Başarısız görev</dt><dd>{academy.jobs.failed}</dd></dl>
           <p>Model işlem yetkisi: kapalı.</p>
+          {data.research_resources && <dl>
+            <dt>Kullanılabilir RAM</dt><dd>{data.research_resources.available_mib ?? "Bilinmiyor"} MiB</dd>
+            <dt>Araştırma durumu</dt><dd>{data.research_resources.admission_allowed ? "Hazır" : data.research_resources.reason}</dd>
+          </dl>}
         </article>
         <article className="card terminal-wide">
           <h3>Açık pozisyonlar · {portfolio.position_count}</h3>

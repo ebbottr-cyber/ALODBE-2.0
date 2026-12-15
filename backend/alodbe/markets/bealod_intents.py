@@ -54,7 +54,8 @@ class BealodPaperIntent:
             raise DataSourceError("bealod_quote_currency_or_side_mismatch")
         if (
             not q.source_id.strip()
-            or q.source_id.startswith("dexscreener")
+            or q.source_id.lower().startswith("dexscreener")
+            or q.source_id != q.source_id.strip()
             or not q.quote_ref.strip()
             or len(q.quote_ref) > 200
             or len(q.source_id) > 100
@@ -80,9 +81,8 @@ class BealodPaperIntent:
                 raise DataSourceError("bealod_entry_requires_flat_position")
             if self.signal_at is None or self.signal_at.utcoffset() is None:
                 raise DataSourceError("bealod_signal_timestamp_required")
-            if not 0 <= (now - self.signal_at).total_seconds() <= (
-                MAX_OBSERVATION_AGE.total_seconds() + 360
-            ):
+            signal_age = (now - self.signal_at).total_seconds()
+            if not 0 <= signal_age <= MAX_OBSERVATION_AGE.total_seconds() + 360:
                 raise DataSourceError("bealod_entry_signal_expired")
         elif self.expected_quantity != q.quantity or self.reason not in (
             "TAKE_PROFIT",
@@ -90,6 +90,8 @@ class BealodPaperIntent:
             "FLAT_BIAS",
         ):
             raise DataSourceError("bealod_exit_requires_full_position")
+        if self.signal_at is not None and self.signal_at.utcoffset() is None:
+            raise DataSourceError("bealod_signal_timestamp_required")
         price = q.paper_price()
         execution = ExecutionQuote(
             "bealod_solana",

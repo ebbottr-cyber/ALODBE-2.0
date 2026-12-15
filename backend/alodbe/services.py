@@ -9,6 +9,7 @@ from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingServi
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
+from alodbe.core.resources import ResearchGate
 from alodbe.data.binance_quotes import BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
@@ -43,6 +44,7 @@ class Services:
     integrations: IntegrationRegistry
     models: ModelRegistry
     training: TrainingService
+    research_gate: ResearchGate
     office: DecisionSupportBridge
     started_monotonic: float = field(default_factory=time.monotonic)
 
@@ -57,6 +59,7 @@ def build_services(
     integrations: IntegrationRegistry | None = None,
 ) -> Services:
     clock = clock or SystemClock()
+    gate = ResearchGate(settings.research_min_available_mib, settings.research_max_used_pct)
     watches = parse_watches(settings.bealod_watchlist)
     solana = SolanaPoolObservations(clock) if settings.solana_observations_approved else None
     if settings.bealod_auto_scan and (solana is None or not watches):
@@ -94,7 +97,7 @@ def build_services(
     ledger = PaperLedger(db, risk, clock)
     integrations = integrations or IntegrationRegistry()
     models = ModelRegistry(db, integrations, clock)
-    training = TrainingService(db, models, integrations, data_sources, clock)
+    training = TrainingService(db, models, integrations, data_sources, clock, research_gate=gate)
     return Services(
         settings=settings,
         clock=clock,
@@ -112,5 +115,6 @@ def build_services(
         integrations=integrations,
         models=models,
         training=training,
+        research_gate=gate,
         office=office,
     )

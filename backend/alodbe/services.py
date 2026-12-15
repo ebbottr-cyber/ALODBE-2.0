@@ -18,7 +18,11 @@ from alodbe.data.solana_observations import SolanaPoolObservations
 from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
 from alodbe.markets.bealod_shadow import BealodShadow, parse_watches
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
-from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
+from alodbe.office.bridge import (
+    DecisionSupportBridge,
+    LocalOfficeHealthBridge,
+    UnconnectedOfficeBridge,
+)
 from alodbe.paper.ledger import PaperLedger
 from alodbe.risk.manager import RiskManager
 
@@ -57,6 +61,14 @@ def build_services(
     solana = SolanaPoolObservations(clock) if settings.solana_observations_approved else None
     if settings.bealod_auto_scan and (solana is None or not watches):
         raise ValueError("bealod_auto_scan_requires_approved_source_and_watchlist")
+    office: DecisionSupportBridge = UnconnectedOfficeBridge()
+    port, ca = settings.office_health_port, settings.office_ca_file
+    if (port is None) != (ca is None):
+        raise ValueError("office_health_requires_port_and_ca_file")
+    if port is not None and ca is not None:
+        if port == settings.port:
+            raise ValueError("office_health_port_must_differ_from_backend")
+        office = LocalOfficeHealthBridge(port, ca, clock)
     db = Database(settings.db_path)
     db.initialize()
     data_sources = DataSourceRegistry()
@@ -100,5 +112,5 @@ def build_services(
         integrations=integrations,
         models=models,
         training=training,
-        office=UnconnectedOfficeBridge(),
+        office=office,
     )

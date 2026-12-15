@@ -1,7 +1,7 @@
 """Descriptors of the seven AI Academy tools.
 
-LightGBM, River and Qlib implement bounded historical research training. The remaining
-adapters are pending. No integration is authorized to trade.
+Five training adapters implement bounded historical research. VectorBT and
+NautilusTrader are pending. No integration is authorized to trade.
 """
 
 from __future__ import annotations
@@ -14,7 +14,9 @@ from alodbe.ai.contracts import (
     TrainingResult,
 )
 from alodbe.ai.integrations.qlib_adapter import train_qlib
+from alodbe.ai.integrations.rl_adapter import train_rl
 from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river
+from alodbe.ai.integrations.torch_adapter import train_pytorch
 
 C = Capability
 
@@ -74,28 +76,39 @@ class QlibIntegration(AIIntegration):
 
 
 class PyTorchIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="pytorch",
         name="PyTorch",
-        role="Deep learning models (sequence models, custom networks)",
+        role="Small CPU neural classifier for historical equity research",
         python_modules=("torch",),
-        install_hint="pip install -e .[ai-torch]  (CPU wheels recommended on the VPS)",
-        capabilities=(C.TRAIN, C.PREDICT),
+        install_hint="Install CPU torch first, then pip install -e .[ai-torch]",
+        capabilities=(C.TRAIN,),
         license="BSD-3-Clause",
+        notes=("Fixed 16-unit hidden layer; research snapshots only.",),
     )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_pytorch(params, dataset)
 
 
 class ReinforcementLearningIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="rl",
         name="Reinforcement Learning (Gymnasium + Stable-Baselines3)",
         role="Policy learning in simulated paper-trading environments",
-        python_modules=("gymnasium", "stable_baselines3"),
-        install_hint="pip install -e .[ai-rl]",
-        capabilities=(C.TRAIN, C.PREDICT),
+        python_modules=("gymnasium", "stable_baselines3", "torch", "numpy"),
+        install_hint="Install CPU torch first, then pip install -e .[ai-rl]",
+        capabilities=(C.TRAIN,),
         license="MIT",
-        notes=("Environments must simulate against the paper ledger, never a live venue.",),
+        notes=("Historical long/cash simulation only; no paper ledger writes or live orders.",),
     )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_rl(params, dataset)
 
 
 class VectorBTIntegration(AIIntegration):

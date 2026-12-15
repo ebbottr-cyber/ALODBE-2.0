@@ -463,3 +463,37 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   model training and promotion, verified office agent contract, current
   portfolio valuation and news collection. Do not claim all six automated
   paper bots operational from CI success or stage numbers.
+
+
+### V2.0.012-A — Windows deployment candidate
+
+- Build a source and precompiled PWA ZIP from the exact tested SHA-256 Git
+  commit; include a per-file hash manifest, ZIP checksum and commit reference.
+  No runtime databases, virtual environments, model weights or secrets
+  bundled. These integrity hashes are not publisher signatures.
+- Fresh dedicated Windows Python 3.12 install, default loopback port 8710,
+  refuse existing root/occupied port/reparse paths. Explicit alternate port
+  allowed only for parallel validation. New current-user DPAPI operator
+  token; strip inherited ALODBE_ configuration before child commands.
+- Separate core/full profiles; full installs all seven research libraries in
+  one venv with CPU PyTorch. Dependencies downloaded from public package
+  repositories, not an offline package or an exact complete lockfile.
+  No silent fallback. Optional explicit V131 read-only snapshot and ETRE
+  status report; do not copy legacy trading accounts or change old services.
+- Authenticated HTTP smoke test against the new database and built UI,
+  no invented positions, real orders false, graceful test-server shutdown.
+  Only create READY receipt after successful smoke. Manual foreground start
+  and local credential retrieval; no scheduled task, firewall, proxy,
+  background service or remote-access change. Failure preserves the new
+  directory, never rolls back by deleting old data.
+- Windows CI exercises package hash and occupied-port rejection, fresh full
+  installation, inherited environment isolation, read-only fixture backup,
+  no-overwrite refusal, DPAPI retrieval, and actual combined ML/simulator
+  library tests. Upload artifact only after existing CI and deployment job
+  succeed. Real VPS install, dependency coexistence on the VPS and sustained
+  resource measurements remain unverified.
+- Prior V2.0.011 CI passed all three jobs in run 49493715211. V2.0.012
+  changes are not yet independently verified. Local pre-commit
+  test_all.sh was not run in this connector workflow.
+- All acceptance blockers in V2.0.011-A remain. A successful ZIP build or
+  install does not constitute six working automatic paper bots.

@@ -9,7 +9,7 @@ export interface HealthDetailed {
   live_trading_enabled: boolean;
   kill_switch_active: boolean;
   database: { ok: boolean; journal_mode?: string; schema_version?: number; error?: string };
-  markets: { id: string; state: string; session_open_now: boolean }[];
+  markets: { id: string; state: string; session_open_now: boolean; execution_quote_configured: boolean }[];
   data_sources: { id: string; state: string; detail: string }[];
   ai_integrations: { id: string; status: string }[];
   ai_integrations_ready: number;
@@ -29,6 +29,7 @@ export interface Market {
   supports_short: boolean;
   max_leverage: string;
   state: string;
+  execution_quote_configured: boolean;
   live_trading: false;
   data_sources: string[];
   notes: string[];

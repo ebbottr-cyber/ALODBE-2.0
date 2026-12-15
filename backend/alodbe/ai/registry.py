@@ -22,6 +22,7 @@ from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
 from alodbe.ai.supervised import DAILY_RESEARCH_ALGORITHMS, EQUITIES, MAX_BARS
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
+from alodbe.core.resources import ResearchBlocked, ResearchGate
 from alodbe.data.base import Timeframe
 from alodbe.data.quality import assess_candles
 from alodbe.data.registry import DataSourceRegistry
@@ -149,6 +150,7 @@ class TrainingService:
         data_sources: DataSourceRegistry,
         clock: Clock,
         executor: ThreadPoolExecutor | None = None,
+        research_gate: ResearchGate | None = None,
     ) -> None:
         self._db = db
         self._models = models
@@ -157,6 +159,8 @@ class TrainingService:
         self._clock = clock
         self._executor = executor
         self._owns_executor = executor is None
+        self._research_gate = research_gate or ResearchGate()
+        self._closed = False
 
     def _pool(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -164,13 +168,16 @@ class TrainingService:
         return self._executor
 
     def shutdown(self) -> None:
+        self._closed = True
         if self._executor is not None and self._owns_executor:
-            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._executor.shutdown(wait=True, cancel_futures=False)
             self._executor = None
 
     def submit(
         self, model_id: int, dataset: dict[str, Any], run_inline: bool = False
     ) -> dict[str, Any]:
+        if self._closed:
+            raise ResearchBlocked("TRAINING_SERVICE_CLOSED")
         model = self._models.get(model_id)
         integration = self._integrations.get(model["integration"])
         integration.ensure_ready(Capability.TRAIN)
@@ -188,21 +195,38 @@ class TrainingService:
                 raise ValueError("supervised_training_requires_local_history")
             if model["params"]:
                 raise ValueError("supervised_v1_requires_fixed_default_parameters")
-        now = utc_iso(self._clock.now())
-        with self._db.transaction() as conn:
-            if conn.execute(
-                "SELECT 1 FROM ai_training_jobs WHERE status IN ('queued','running') LIMIT 1"
-            ).fetchone():
-                raise ValueError("training_worker_busy")
-            cur = conn.execute(
-                "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
-                (model_id, "queued", json.dumps(dataset), now),
-            )
-            job_id = cur.lastrowid
-        if run_inline:
-            self._run(job_id)
-        else:
-            self._pool().submit(self._run, job_id)
+        token = self._research_gate.acquire("training")
+        job_id = None
+        try:
+            if self._closed:
+                raise ResearchBlocked("TRAINING_SERVICE_CLOSED")
+            now = utc_iso(self._clock.now())
+            with self._db.transaction() as conn:
+                if conn.execute(
+                    "SELECT 1 FROM ai_training_jobs WHERE status IN ('queued','running') LIMIT 1"
+                ).fetchone():
+                    raise ResearchBlocked("training_worker_busy")
+                cur = conn.execute(
+                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
+                    (model_id, "queued", json.dumps(dataset), now),
+                )
+                job_id = cur.lastrowid
+            if run_inline:
+                self._run(job_id, token)
+            else:
+                self._pool().submit(self._run, job_id, token)
+        except BaseException:
+            try:
+                if job_id is not None:
+                    with self._db.transaction() as conn:
+                        conn.execute(
+                            "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? "
+                            "WHERE id=? AND status='queued'",
+                            ("training_submission_interrupted", utc_iso(self._clock.now()), job_id),
+                        )
+            finally:
+                self._research_gate.release(token)
+            raise
         return self.get_job(job_id)
 
     def _update_job(self, job_id: int, **fields: Any) -> None:
@@ -212,14 +236,21 @@ class TrainingService:
                 f"UPDATE ai_training_jobs SET {cols} WHERE id=?", (*fields.values(), job_id)
             )
 
-    def _run(self, job_id: int) -> None:
+    def _run(self, job_id: int, token: str) -> None:
+        try:
+            self._run_job(job_id, token)
+        finally:
+            self._research_gate.release(token)
+
+    def _run_job(self, job_id: int, token: str) -> None:
         job = self.get_job(job_id)
         model = self._models.get(job["model_id"])
         integration = self._integrations.get(model["integration"])
         spec = job["dataset"]
-        self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
-        self._models.set_status(model["id"], "training", metrics=None, artifact_path=None)
         try:
+            self._research_gate.recheck(token)
+            self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
+            self._models.set_status(model["id"], "training", metrics=None, artifact_path=None)
             adapter = self._data.get(spec["adapter_id"])
             start = datetime.fromisoformat(spec["start"]) if spec.get("start") else None
             end = datetime.fromisoformat(spec["end"]) if spec.get("end") else None
@@ -252,6 +283,7 @@ class TrainingService:
                 adapter_id=spec["adapter_id"],
                 candles=tuple(candles),
             )
+            self._research_gate.recheck(token)
             result = integration.train(model["params"], dataset)
             self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden

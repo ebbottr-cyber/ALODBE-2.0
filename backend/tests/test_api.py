@@ -38,6 +38,7 @@ def test_markets_endpoints(client):
         "xetra",
     ]
     assert all(m["live_trading"] is False for m in markets)
+    assert all(m["execution_quote_configured"] is False for m in markets)
     assert client.get("/api/markets/bist").json()["quote_currency"] == "TRY"
     assert client.get("/api/markets/hyperliquid").status_code == 404
 

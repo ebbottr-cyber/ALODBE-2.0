@@ -20,8 +20,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.6"]
 # Optional AI Academy stacks. None of them is required at runtime.
-ai-lightgbm = ["lightgbm>=4.3"]
-ai-river = ["river>=0.21"]
+ai-lightgbm = ["lightgbm>=4.3,<5"]
+ai-river = ["river>=0.21,<1"]
 ai-torch = ["torch>=2.3"]
 ai-vectorbt = ["vectorbt>=0.26"]
 ai-qlib = ["pyqlib>=0.9"]

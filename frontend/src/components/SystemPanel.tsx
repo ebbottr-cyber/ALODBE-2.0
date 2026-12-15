@@ -31,6 +31,18 @@ export function SystemPanel() {
         </dl>
       </div>
       <div className="card">
+        <h3>Araştırma kaynak kontrolü</h3>
+        {data.research_resources ? (
+          <dl>
+            <dt>Sistem RAM</dt><dd>{data.research_resources.total_mib ?? "Bilinmiyor"} MiB</dd>
+            <dt>Kullanılabilir RAM</dt><dd>{data.research_resources.available_mib ?? "Bilinmiyor"} MiB</dd>
+            <dt>Bellek kullanımı</dt><dd>{data.research_resources.used_pct === null ? "Bilinmiyor" : `%${data.research_resources.used_pct}`}</dd>
+            <dt>Ağır görev</dt><dd>{data.research_resources.active_workload ?? "Yok"}</dd>
+            <dt>Yeni görev</dt><dd>{data.research_resources.admission_allowed ? "Kabul edilebilir" : data.research_resources.reason}</dd>
+            <dt>Başlangıç sınırları</dt><dd>En az {data.research_resources.min_available_mib} MiB, kullanım %{data.research_resources.max_used_pct} altında</dd>
+          </dl>
+        ) : <p>Bellek ölçümü mevcut değil.</p>}
+        <p className="hint">Bu başlangıç kontrolüdür, kesin RAM kotası değildir. Dış servisleri yönetmez.</p>
         <h3>Kontroller</h3>
         <ul className="plain">
           {Object.entries(data.checks).map(([k, v]) => (

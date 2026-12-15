@@ -22,6 +22,7 @@ def worker_report(clock):
                 "real_orders_allowed": False,
                 "entry_enabled": True,
                 "killed": False,
+                "last_cycle": clock.now().timestamp(),
                 "blocks": [],
                 "summary": {
                     "id": "etre_binance_usdm",
@@ -51,6 +52,8 @@ def test_read_only_binance_report_preserves_unknowns(tmp_path, clock):
     report = read_etre_status(path, clock.now())
     assert report["status"] == "fresh_report"
     assert report["entry_enabled_reported"] is True
+    assert report["cycle_fresh"] is True
+    assert report["entry_ready_reported"] is True
     assert report["worker_identity_verified"] is False
     assert report["central_risk_linked"] is False
     assert report["summary"]["equity"] == 10000
@@ -95,3 +98,23 @@ def test_authenticated_etre_route_never_starts_worker(settings, clock, tmp_path)
         assert response.json()["detail"] == "binance_execution_managed_by_etre"
         assert svc.ledger.orders(account["id"]) == []
         assert not svc.quotes.is_configured("binance_futures")
+
+
+def test_fresh_heartbeat_does_not_prove_fresh_scan(tmp_path, clock):
+    path = tmp_path / "status.json"
+    payload = worker_report(clock)
+    payload["markets"][0]["last_cycle"] -= 91
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    report = read_etre_status(path, clock.now())
+    assert report["status"] == "fresh_report"
+    assert report["entry_enabled_reported"] is True
+    assert report["cycle_fresh"] is False
+    assert report["entry_ready_reported"] is False
+
+    payload["markets"][0]["last_cycle"] = clock.now().timestamp()
+    payload["markets"][0]["blocks"] = ["fixture_data_unavailable"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    report = read_etre_status(path, clock.now())
+    assert report["cycle_fresh"] is True
+    assert report["blocked_reported"] is True
+    assert report["entry_ready_reported"] is False

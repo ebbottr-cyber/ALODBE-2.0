@@ -207,7 +207,8 @@ class TrainingService:
                 ).fetchone():
                     raise ResearchBlocked("training_worker_busy")
                 cur = conn.execute(
-                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
+                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) "
+                    "VALUES(?,?,?,?)",
                     (model_id, "queued", json.dumps(dataset), now),
                 )
                 job_id = cur.lastrowid

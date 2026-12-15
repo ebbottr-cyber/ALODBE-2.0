@@ -423,3 +423,43 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   actual runtime data, automatic news and current valuation remain pending.
 - Plotly-pinned VectorBT and Nautilus CI passed both Windows and Ubuntu in
   run 49490841104. No VPS changes or real order activation.
+
+
+### V2.0.011-A — resource admission and terminal polling stability
+
+- Shared ResearchGate in the service container serializes Academy training
+  (reserved before queueing) and native/external equity research requests.
+  Recheck measured host RAM before model training or external replay; refuse
+  unknown memory measurements, insufficient headroom, or a busy slot.
+  Release the owned lease on completion/error, and allow accepted queued
+  work to finish on orderly shutdown instead of silently canceling it.
+- Read actual Windows physical memory with GlobalMemoryStatusEx or Linux
+  MemTotal/MemAvailable. Defaults: 2,048 MiB minimum available, used memory
+  strictly below 85 percent. Operator-configurable conservative admission
+  thresholds, not an allocation or hard RAM ceiling. No process termination,
+  no control of other services, no change to the office's resource budget.
+  Guard scope is one backend process; no cross-process memory reservation,
+  continuous RAM enforcement, cgroup awareness or peak RSS measurement.
+- Operator health/dashboard expose measured memory, admission reason and
+  active workload. External replay subprocess does not inherit ALODBE_ env
+  settings (including both access tokens). Other environment variables are
+  not covered by this filtering.
+- Mounted-panel polling schedules the next automatic request after the
+  previous finishes, coalesces manual refreshes, and skips automatic
+  requests while the browser document is hidden. It ignores results after
+  unmount; it does not abort network requests already in flight.
+- Tests use deterministic memory samples for admission logic and a separate
+  real OS probe. Verify shared slot in both directions, rejection without
+  a queued job, memory deterioration, owned release, shutdown, read-only
+  health, and slow/hidden browser polling. Actual VPS memory/load and
+  single-instance deployment verification remain pending.
+- V2.0.010 terminal CI passed Windows, Ubuntu and frontend in run
+  49492395693. Current resource changes require their own CI verification.
+  Local pre-commit test_all.sh was not run in this connector workflow.
+- Deployment blockers: port ownership and clean isolated install, legacy
+  archive validation and migration, real source permission/readiness,
+  ETRE ledger/central risk reconciliation, BEALOD size-quote provider and
+  scheduled execution, equity execution-price adapters, actual historical
+  model training and promotion, verified office agent contract, current
+  portfolio valuation and news collection. Do not claim all six automated
+  paper bots operational from CI success or stage numbers.

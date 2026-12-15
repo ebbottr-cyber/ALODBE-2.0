@@ -47,3 +47,16 @@ def test_bad_rows_raise(tmp_path):
 def test_candle_requires_tz():
     with pytest.raises(ValueError):
         Candle("X", Timeframe.D1, datetime(2026, 1, 1), *(Decimal(1),) * 5)
+
+
+@pytest.mark.parametrize("symbol", ["../escape", "A/B", "A\\B", "C:escape", ".."])
+def test_csv_symbol_cannot_escape_root(tmp_path, symbol):
+    adapter = CsvFileAdapter(tmp_path, ("nyse",))
+    with pytest.raises(DataSourceError, match="invalid_csv_symbol"):
+        adapter.fetch_candles(symbol, Timeframe.D1)
+
+
+@pytest.mark.parametrize("price", ["0", "-1", "NaN", "Infinity"])
+def test_candle_rejects_invalid_prices(price):
+    with pytest.raises(ValueError):
+        Candle("X", Timeframe.D1, datetime(2026, 1, 1, tzinfo=UTC), *(Decimal(price),) * 5)

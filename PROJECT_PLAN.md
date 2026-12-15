@@ -208,3 +208,22 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   automatic paper execution and source validation remain blocked.
 - No wallet or real exchange transaction is implemented. No existing VPS
   process or ledger was modified.
+
+
+### V2.0.004-A — equity strategy research baseline
+
+- BIST, NASDAQ, NYSE and XETRA share a causal SMA20/50 long-or-flat baseline,
+  with separate market identities, local data adapters and TRY/USD/EUR accounting.
+  This is a deliberately simple research baseline, not an approved optimized strategy.
+- Daily closed candles only; minimum 51 observations, bounded sample of up to
+  5,000 bars. Historical fills are simulated at the next eligible observed open
+  after the signal bar's conservative 24-hour close boundary, with operator-entered
+  capital, entry budget, fees and slippage. Whole shares only; no borrowing or shorts.
+- Results include dataset SHA-256, historical bias, costs, close-mark equity,
+  return, drawdown, and recent simulated transactions. No paper ledger writes.
+- Authenticated research endpoint and separate Hisse Araştırma terminal tab.
+- Dataset completeness, holiday calendar, corporate action/price adjustment
+  policy and execution-size liquidity remain unverified. No automated trading,
+  real returns, or live signals are claimed. Independent out-of-sample evaluation
+  and real data migration are required before a strategy can be promoted.
+- Other markets, existing VPS services and live-order safeguards unchanged.

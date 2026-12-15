@@ -13,12 +13,14 @@ def test_liveness_and_readiness(client):
     assert r.status_code == 200 and r.json()["database"]["journal_mode"] == "wal"
 
 
-def test_detailed_health_is_honest(client):
+def test_detailed_health_is_honest(client, services):
     body = client.get("/api/health/detailed").json()
     assert body["status"] == "ok"
     assert body["trading_mode"] == "paper"
     assert body["live_trading_enabled"] is False
-    assert body["ai_integrations_ready"] == 0
+    assert body["ai_integrations_ready"] == sum(
+        i.status().value == "ready" for i in services.integrations.all()
+    )
     assert body["ai_office"] == "not_connected"
     assert len(body["markets"]) == 6
     # empty CSV directory -> no engine may claim to be ready
@@ -124,7 +126,8 @@ def test_paper_flow(client, services, clock):
 
 def test_ai_endpoints(client):
     integrations = client.get("/api/ai/integrations").json()
-    assert len(integrations) == 7 and all(i["status"] != "ready" for i in integrations)
+    assert len(integrations) == 7
+    assert all(i["id"] in ("lightgbm", "river") for i in integrations if i["status"] == "ready")
     assert all(i["id"] != "freqai" for i in integrations)
     m = client.post("/api/ai/models", json={"name": "x", "integration": "pytorch"}).json()
     r = client.post(

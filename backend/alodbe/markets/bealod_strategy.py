@@ -20,7 +20,7 @@ MIN_INTERVAL = timedelta(seconds=30)
 MAX_INTERVAL = timedelta(seconds=360)
 MIN_OBSERVATIONS = 6
 MAX_OBSERVATIONS = 10
-MAX_OPEN_POSITIONS = 2
+MAX_OPEN_POSITIONS = 5
 LEGACY_BUDGET_USD = Decimal("100")
 LEGACY_TAKE_PROFIT = Decimal("0.08")
 LEGACY_STOP_LOSS = Decimal("0.05")
@@ -44,9 +44,7 @@ def pool_key(observation: PoolObservation) -> tuple[str, str, str]:
     return observation.mint, observation.pair_address, observation.quote_mint
 
 
-def assess(
-    observations: Sequence[PoolObservation], now: datetime
-) -> ObservationDecision:
+def assess(observations: Sequence[PoolObservation], now: datetime) -> ObservationDecision:
     """Six observations minimum; newest sample is never used as a signal input.
 
     This is a research signal about retrieved USD observations. The source

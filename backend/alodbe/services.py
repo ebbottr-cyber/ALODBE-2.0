@@ -9,9 +9,11 @@ from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingServi
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
+from alodbe.data.binance_quotes import BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
+from alodbe.data.solana_observations import SolanaPoolObservations
 from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
@@ -26,6 +28,8 @@ class Services:
     db: Database
     data_sources: DataSourceRegistry
     quotes: QuoteRegistry
+    binance_observations: BinancePublicQuotes | None
+    solana_observations: SolanaPoolObservations | None
     markets: MarketRegistry
     risk: RiskManager
     ledger: PaperLedger
@@ -75,6 +79,10 @@ def build_services(
         db=db,
         data_sources=data_sources,
         quotes=QuoteRegistry(clock),
+        binance_observations=BinancePublicQuotes() if settings.binance_observations_approved else None,
+        solana_observations=(
+            SolanaPoolObservations(clock) if settings.solana_observations_approved else None
+        ),
         markets=markets,
         risk=risk,
         ledger=ledger,

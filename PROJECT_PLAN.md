@@ -119,3 +119,10 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   A reported one-day profit is not evidence of repeatable performance.
 - Worker integration is pending, not ready. The other seven Academy tools and
   five market engines remain unchanged.
+
+- ETRE status observation bridge now implemented (not execution control).
+  `ALODBE_ETRE_STATUS_FILE` is optional; authenticated Binance market card reports
+  only the Binance account. Missing/stale/invalid reports are not treated as ready.
+  The generic Binance Paper order API is blocked to avoid duplicate execution.
+  Central risk synchronization, source identity attestation and runtime testing
+  must precede operational integration.

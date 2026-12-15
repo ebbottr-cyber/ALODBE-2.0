@@ -19,6 +19,9 @@ function EtreObservation() {
       {data && !error && (
         <>
           <p>{statuses[data.status]}</p>
+          {data.status === "fresh_report" && (
+            <p>Tarama döngüsü: {data.cycle_fresh ? "Güncel" : "Eski veya bilinmiyor"} · Yeni giriş: {data.entry_ready_reported ? "Worker raporuna göre hazır" : "Hazır değil"}</p>
+          )}
           {data.status === "fresh_report" && data.summary && (
             <dl>
               <dt>Raporlanan özsermaye</dt><dd>{data.summary.equity ?? "Bilinmiyor"} USDT</dd>
@@ -47,7 +50,7 @@ export function MarketsPanel() {
             <Badge value={m.is_24_7 || m.session_open_now ? "open" : "closed"} />
           </p>
           <dl>
-            <dt>İşlem fiyatı kaynağı</dt><dd>{m.execution_quote_configured ? "Yapılandırıldı (sağlık ayrıca doğrulanmalı)" : "Bağlı değil — işlem kapalı"}</dd>
+            <dt>İşlem fiyatı kaynağı</dt><dd>{m.id === "binance_futures" ? "ETRE dış worker (ayrı durum)" : m.execution_quote_configured ? "Yapılandırıldı (sağlık ayrıca doğrulanmalı)" : "Bağlı değil — işlem kapalı"}</dd>
             <dt>Para birimi</dt><dd>{m.quote_currency}</dd>
             <dt>Seans</dt>
             <dd>{m.session ? `${m.session.open.slice(0, 5)}–${m.session.close.slice(0, 5)} (${m.timezone})` : "7/24"}</dd>

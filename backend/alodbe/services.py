@@ -16,6 +16,7 @@ from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.data.solana_observations import SolanaPoolObservations
 from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
+from alodbe.markets.bealod_shadow import BealodShadow, parse_watches
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
 from alodbe.paper.ledger import PaperLedger
@@ -31,6 +32,7 @@ class Services:
     quotes: QuoteRegistry
     binance_observations: BinancePublicQuotes | None
     solana_observations: SolanaPoolObservations | None
+    bealod_shadow: BealodShadow
     markets: MarketRegistry
     risk: RiskManager
     ledger: PaperLedger
@@ -41,6 +43,7 @@ class Services:
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
+        self.bealod_shadow.stop()
         self.training.shutdown()
 
 
@@ -50,6 +53,10 @@ def build_services(
     integrations: IntegrationRegistry | None = None,
 ) -> Services:
     clock = clock or SystemClock()
+    watches = parse_watches(settings.bealod_watchlist)
+    solana = SolanaPoolObservations(clock) if settings.solana_observations_approved else None
+    if settings.bealod_auto_scan and (solana is None or not watches):
+        raise ValueError("bealod_auto_scan_requires_approved_source_and_watchlist")
     db = Database(settings.db_path)
     db.initialize()
     data_sources = DataSourceRegistry()
@@ -85,9 +92,8 @@ def build_services(
         binance_observations=(
             BinancePublicQuotes() if settings.binance_observations_approved else None
         ),
-        solana_observations=(
-            SolanaPoolObservations(clock) if settings.solana_observations_approved else None
-        ),
+        solana_observations=solana,
+        bealod_shadow=BealodShadow(db, clock, solana, watches, settings.bealod_auto_scan),
         markets=markets,
         risk=risk,
         ledger=ledger,

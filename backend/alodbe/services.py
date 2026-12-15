@@ -49,7 +49,17 @@ def build_services(
     db.initialize()
     data_sources = DataSourceRegistry()
     # Local CSV directory: free, offline, user-supplied data. Empty until files are added.
-    data_sources.register(CsvFileAdapter(settings.data_dir / "csv", markets=MARKET_IDS))
+    # Unscoped CSV is research-only; a file must be placed under its market
+    # directory before it can establish market-specific data availability.
+    data_sources.register(CsvFileAdapter(settings.data_dir / "csv", markets=()))
+    for market_id in MARKET_IDS:
+        data_sources.register(
+            CsvFileAdapter(
+                settings.data_dir / "csv" / market_id,
+                markets=(market_id,),
+                adapter_id=f"csv_{market_id}",
+            )
+        )
     archive = settings.data_dir / "history" / ARCHIVE_FILENAME
     for market_id in MARKET_IDS:
         data_sources.register(V131ArchiveAdapter(archive, market_id))

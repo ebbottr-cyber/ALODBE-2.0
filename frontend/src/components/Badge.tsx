@@ -10,6 +10,8 @@ const TONES: Record<string, string> = {
   no_data_source: "warn",
   not_configured: "warn",
   not_connected: "muted",
+  health_reachable: "ok",
+  health_degraded: "warn",
   disabled: "muted",
 };
 
@@ -25,6 +27,8 @@ const LABELS: Record<string, string> = {
   no_data_source: "Veri kaynağı yok",
   not_configured: "Yapılandırılmadı",
   not_connected: "Bağlı değil",
+  health_reachable: "Sağlık yanıtı alındı",
+  health_degraded: "Sağlık uyarısı",
   disabled: "Devre dışı",
 };
 

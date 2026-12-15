@@ -10,6 +10,7 @@ from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
 from alodbe.data.csv_adapter import CsvFileAdapter
+from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
@@ -23,6 +24,7 @@ class Services:
     clock: Clock
     db: Database
     data_sources: DataSourceRegistry
+    quotes: QuoteRegistry
     markets: MarketRegistry
     risk: RiskManager
     ledger: PaperLedger
@@ -58,6 +60,7 @@ def build_services(
         clock=clock,
         db=db,
         data_sources=data_sources,
+        quotes=QuoteRegistry(clock),
         markets=markets,
         risk=risk,
         ledger=ledger,

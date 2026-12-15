@@ -85,10 +85,14 @@ def test_invalid_or_insufficient_datasets_rejected():
         make_split(replace(dataset, candles=duplicate))
 
 
-@pytest.mark.parametrize("algorithm", ["lightgbm", "river", "qlib"])
+@pytest.mark.parametrize("algorithm", ["lightgbm", "river", "qlib", "pytorch"])
 def test_real_optional_library_training(services, algorithm):
-    if importlib.util.find_spec(algorithm) is None:
-        required = "ALODBE_REQUIRE_QLIB_TESTS" if algorithm == "qlib" else "ALODBE_REQUIRE_ML_TESTS"
+    module = "torch" if algorithm == "pytorch" else algorithm
+    if importlib.util.find_spec(module) is None:
+        required = {
+            "qlib": "ALODBE_REQUIRE_QLIB_TESTS",
+            "pytorch": "ALODBE_REQUIRE_TORCH_TESTS",
+        }.get(algorithm, "ALODBE_REQUIRE_ML_TESTS")
         if os.environ.get(required) == "1":
             pytest.fail(f"required ML package missing: {algorithm}")
         pytest.skip("optional ML library not installed")
@@ -137,6 +141,38 @@ def test_real_optional_library_training(services, algorithm):
         booster = lgb.Booster(model_str=artifact["model"])
         matrix = np.asarray([[s.x[f] for f in artifact["features"]] for s in split.test])
         probabilities = booster.predict(matrix, num_threads=1).tolist()
+    elif algorithm == "pytorch":
+        import torch
+        from torch import nn
+
+        assert meta["format"] == "pytorch_mlp_snapshot_v1"
+        assert metrics["device"] == "cpu"
+        model_copy = nn.Sequential(
+            nn.Linear(len(artifact["features"]), artifact["hidden_units"]),
+            nn.ReLU(),
+            nn.Linear(artifact["hidden_units"], 1),
+        )
+        model_copy.load_state_dict(
+            {k: torch.tensor(v, dtype=torch.float32) for k, v in artifact["state"].items()}
+        )
+        x = torch.tensor(
+            [
+                [
+                    max(
+                        -artifact["clip"],
+                        min(
+                            artifact["clip"],
+                            (s.x[f] - artifact["means"][f]) / artifact["scales"][f],
+                        ),
+                    )
+                    for f in artifact["features"]
+                ]
+                for s in split.test
+            ],
+            dtype=torch.float32,
+        )
+        with torch.no_grad():
+            probabilities = torch.sigmoid(model_copy(x)).flatten().tolist()
     elif algorithm == "qlib":
         assert metrics["external_qlib_data_used"] is False
         assert metrics["score_semantics"] == "clipped_linear_score_not_calibrated_probability"
@@ -173,3 +209,115 @@ def test_real_optional_library_training(services, algorithm):
         assert metrics["live_online_updates_enabled"] is False
     with services.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0
+
+
+def require_rl():
+    if any(importlib.util.find_spec(m) is None for m in ("torch", "gymnasium", "stable_baselines3")):
+        if os.environ.get("ALODBE_REQUIRE_TORCH_TESTS") == "1":
+            pytest.fail("required RL packages missing")
+        pytest.skip("optional RL packages not installed")
+
+
+def test_rl_environment_is_causal_and_accounts_for_costs():
+    require_rl()
+    from stable_baselines3.common.env_checker import check_env
+
+    from alodbe.ai.integrations.rl_adapter import FEE, SLIPPAGE, evaluate_policy, make_env
+    from alodbe.ai.integrations.torch_adapter import fit_scaler
+
+    dataset = fixture_dataset()
+    split = make_split(dataset)
+    means, scales = fit_scaler(split.train)
+    bars = {b.open_time.astimezone(UTC).isoformat(): b for b in dataset.candles}
+    env = make_env(split.test, bars, means, scales)
+    check_env(env, warn=True)
+    obs, _ = env.reset(seed=42)
+    first = split.test[0]
+    second = split.test[1]
+    next_bar = bars[first.label_time]
+    changed = dict(bars)
+    changed[first.label_time] = replace(
+        next_bar, open=next_bar.open * D("1.1"), high=next_bar.high * D("1.1")
+    )
+    other = make_env(split.test, changed, means, scales)
+    other_obs, _ = other.reset(seed=42)
+    assert obs.tolist() == other_obs.tolist()
+    _, reward, _, _, info = env.step(1)
+    expected = float(next_bar.close / next_bar.open) / ((1 + FEE) * (1 + SLIPPAGE))
+    assert math.exp(reward) == pytest.approx(expected)
+    assert info["trades"] == 1
+    _, reward, _, _, info = env.step(0)
+    expected = float(bars[second.label_time].open / bars[second.feature_time].close)
+    expected *= (1 - FEE) * (1 - SLIPPAGE)
+    assert math.exp(reward) == pytest.approx(expected)
+    assert not info["open_position"] and info["trades"] == 2
+    cash = evaluate_policy(env, lambda _: 0)
+    assert cash["return_pct"] == 0 and cash["trades"] == 0
+    env.close()
+    other.close()
+
+
+def test_real_rl_training_and_saved_policy(services):
+    require_rl()
+    import torch
+    from stable_baselines3 import PPO
+
+    from alodbe.ai.integrations.rl_adapter import evaluate_policy, make_env
+
+    dataset = fixture_dataset()
+    root = services.settings.data_dir / "csv" / "nasdaq"
+    root.mkdir(parents=True)
+    lines = ["open_time,open,high,low,close,volume"]
+    for b in dataset.candles:
+        lines.append(f"{b.open_time.isoformat()},{b.open},{b.high},{b.low},{b.close},{b.volume}")
+    (root / "ABC_1d.csv").write_text("\n".join(lines), encoding="utf-8")
+    model = services.models.register("fixture-rl", "rl", "nasdaq", {})
+    job = services.training.submit(
+        model["id"],
+        {"adapter_id": "csv_nasdaq", "symbol": "ABC", "timeframe": "1d"},
+        run_inline=True,
+    )
+    assert job["status"] == "succeeded", job["error"]
+    metrics = job["metrics"]
+    assert metrics["training_steps"] == 2048
+    assert metrics["execution_authorized"] is False
+    assert metrics["artifact_persisted"] is True
+    assert metrics["validation_last_label"] < metrics["test_first_feature"]
+    assert metrics["baseline_gate"] in ("PASS", "FAIL")
+    assert metrics["portfolio_test"]["cash_reference_return_pct"] == 0.0
+    meta = services.training.artifact_metadata(job["id"])
+    assert meta["integrity_verified"] is True
+    assert meta["format"] == "ppo_policy_snapshot_v1"
+    with services.db.connection() as conn:
+        raw = conn.execute(
+            "SELECT payload FROM ai_research_artifacts WHERE job_id=?", (job["id"],)
+        ).fetchone()[0]
+        assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0
+    artifact = json.loads(raw)
+    split = make_split(dataset)
+    bars = {b.open_time.astimezone(UTC).isoformat(): b for b in dataset.candles}
+    env = make_env(split.test, bars, artifact["means"], artifact["scales"])
+    threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(1)
+        restored = PPO(
+            "MlpPolicy",
+            env,
+            device="cpu",
+            n_steps=64,
+            batch_size=32,
+            policy_kwargs={"net_arch": artifact["net_arch"]},
+            verbose=0,
+        )
+        state = restored.policy.state_dict()
+        restored.policy.load_state_dict(
+            {k: torch.as_tensor(v, dtype=state[k].dtype) for k, v in artifact["state"].items()}
+        )
+        actual = evaluate_policy(
+            env, lambda obs: int(restored.predict(obs, deterministic=True)[0].item())
+        )
+        for key, value in actual.items():
+            assert value == pytest.approx(metrics["portfolio_test"][key])
+    finally:
+        env.close()
+        torch.set_num_threads(threads)

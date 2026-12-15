@@ -78,3 +78,37 @@ export interface AIIntegration {
   license: string;
   notes: string[];
 }
+
+
+export interface DataSourceStatus {
+  id: string;
+  name: string;
+  markets: string[];
+  is_free: boolean;
+  requires_network: boolean;
+  state: string;
+  detail: string;
+}
+
+export interface DataQuality {
+  market_id: string;
+  adapter_id: string;
+  symbol: string;
+  timeframe: string;
+  sample_limit: number;
+  sample_only: true;
+  status: "rejected" | "gap_review_required" | "structural_checks_passed";
+  quality: {
+    rows: number;
+    first_open: string | null;
+    last_open: string | null;
+    invalid_rows: number;
+    duplicate_rows: number;
+    out_of_order_rows: number;
+    unclosed_rows: number;
+    candidate_missing_bars: number;
+    irregular_intervals: number;
+    gap_scope: string;
+  };
+  execution_allowed: false;
+}

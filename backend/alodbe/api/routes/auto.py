@@ -42,6 +42,20 @@ def overview(services: Svc) -> dict:
     }
 
 
+@router.get("/universe")
+def universe(services: Svc) -> dict:
+    """Configured symbols per equity market and where their daily history comes from."""
+    from alodbe.auto.signals import universe_report
+
+    out = {}
+    for market_id, worker in services.auto.workers.items():
+        signals = getattr(worker.automation, "signals", None)
+        if signals is None or not market_id.startswith(("bist", "nasdaq", "nyse", "xetra")):
+            continue
+        out[market_id] = universe_report(market_id, signals.universe(), services.data_sources)
+    return {"markets": out, "execution_price_source": False}
+
+
 @router.get("/{market_id}")
 def detail(market_id: str, services: Svc) -> dict:
     worker = _worker(services, market_id)

@@ -65,6 +65,7 @@ class TrainingDataset:
 class TrainingResult:
     metrics: dict[str, Any]
     artifact_path: str | None = None
+    research_artifact: dict[str, Any] | None = None
 
 
 class IntegrationUnavailableError(RuntimeError):

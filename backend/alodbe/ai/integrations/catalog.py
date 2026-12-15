@@ -1,4 +1,4 @@
-"""Descriptors of the eight AI Academy tools.
+"""Descriptors of the seven AI Academy tools.
 
 None of the adapters below is implemented in FOUNDATION V2.0.001; their status will read
 ``not_installed`` or ``installed_adapter_pending`` until a real adapter lands.
@@ -9,22 +9,6 @@ from __future__ import annotations
 from alodbe.ai.contracts import AIIntegration, Capability, IntegrationDescriptor
 
 C = Capability
-
-
-class FreqAIIntegration(AIIntegration):
-    descriptor = IntegrationDescriptor(
-        id="freqai",
-        name="FreqAI (freqtrade)",
-        role="Adaptive model training/retraining pipeline for crypto strategies",
-        python_modules=("freqtrade",),
-        install_hint="pip install freqtrade  (separate environment recommended)",
-        capabilities=(C.TRAIN, C.PREDICT, C.FEATURE_PIPELINE),
-        license="GPL-3.0",
-        notes=(
-            "Run as an isolated worker process; GPL code is not imported into the core.",
-            "Live trading features of freqtrade must stay disabled (dry-run only).",
-        ),
-    )
 
 
 class LightGBMIntegration(AIIntegration):
@@ -115,7 +99,6 @@ class NautilusTraderIntegration(AIIntegration):
 
 
 ALL_INTEGRATIONS: tuple[type[AIIntegration], ...] = (
-    FreqAIIntegration,
     LightGBMIntegration,
     RiverIntegration,
     QlibIntegration,

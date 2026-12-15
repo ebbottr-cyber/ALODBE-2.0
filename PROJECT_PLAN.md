@@ -44,3 +44,25 @@
 5. VectorBT backtest adaptörü.
 6. Kimlik doğrulama, Windows servis kurulumu (VPS kurulumu ayrı onayla).
 7. Mevcut AI ofisin `DecisionSupportBridge` ile bağlanması.
+
+
+### V2.0.002-A — güvenli fiyat ve risk altyapısı (inceleme dalı)
+
+- Risk limitleri, kill switch ve hesap anlık görüntüsü aynı SQLite yazma işlemi içinde okunur.
+- Yön değiştiren pozisyon, daha küçük olsa bile yeni risk olarak kontrol edilir.
+- Paper API fiyat ve kaynak alanlarını yalnızca beklenen değer olarak kabul eder.
+  Gerçekleşme fiyatı sunucu tarafındaki kayıtlı fiyat sağlayıcısından gelir.
+- Sağlayıcı yoksa, fiyat eski/gelecek zamanlıysa, sembol/piyasa/yön eşleşmiyorsa
+  veya gözlenen likidite yetersizse işlem engellenir. Azami fiyat yaşı 15 saniye.
+- Binance USD-M public book ticker için salt-okunur sağlayıcı eklendi.
+  Alışta ask, satışta bid kullanır; API anahtarı, imza ve gerçek emir yolu yoktur.
+  Kaynak: https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Symbol-Order-Book-Ticker
+- Sağlayıcı varsayılan olarak kayıtlı değildir. Kaynak kullanım izni, canlı bağlantı,
+  sembol/kontrat filtreleri ve kimlik doğrulama henüz doğrulanmadı. Ağ testi yapılmadı.
+- Eski muhasebe testleri sadece özel _record_order simülasyon metodunu kullanır;
+  runtime kodu place_order ve doğrulanmış sunucu fiyatı kullanmalıdır.
+- Canlı değerleme, futures marj/funding/likidasyon, Solana/hisse adaptörleri,
+  idempotency ve authentication bu alt aşamada tamamlanmamıştır.
+
+Bu bir geliştirme taslağıdır; CI sonuçları ayrıca doğrulanır.
+VPS kurulumu yapılmaz; gerçek emirler yasak kalır.

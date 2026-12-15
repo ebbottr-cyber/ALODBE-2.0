@@ -17,6 +17,7 @@ FEATURES = ("return_1", "return_5", "sma_ratio_5", "sma_ratio_20", "range_pct", 
 MIN_ROWS = 240
 MAX_BARS = 10_000
 EQUITIES = ("bist", "nasdaq", "nyse", "xetra")
+SUPERVISED_ALGORITHMS = ("lightgbm", "river", "qlib")
 
 
 @dataclass(frozen=True, slots=True)

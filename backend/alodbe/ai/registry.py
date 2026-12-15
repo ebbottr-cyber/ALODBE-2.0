@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -19,7 +20,9 @@ from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import Timeframe
+from alodbe.data.quality import assess_candles
 from alodbe.data.registry import DataSourceRegistry
+from alodbe.markets.registry import MarketRegistry
 
 log = logging.getLogger(__name__)
 
@@ -209,8 +212,18 @@ class TrainingService:
             candles = adapter.fetch_candles(
                 spec["symbol"], Timeframe(spec["timeframe"]), start, end
             )
-            if not candles:
-                raise ValueError("dataset is empty")
+            market_id = model["market_id"]
+            if market_id is None and len(adapter.info.markets) == 1:
+                market_id = adapter.info.markets[0]
+            engine = MarketRegistry().get(market_id) if market_id else None
+            quality = assess_candles(
+                candles, spec["symbol"], Timeframe(spec["timeframe"]), self._clock.now(), engine
+            )
+            self._update_job(job_id, dataset=json.dumps({**spec, "quality": asdict(quality)}))
+            if not quality.structurally_valid:
+                raise ValueError("dataset_quality_rejected")
+            if quality.candidate_missing_bars or quality.irregular_intervals:
+                raise ValueError("dataset_gap_review_required")
             dataset = TrainingDataset(
                 market_id=model["market_id"] or "",
                 symbol=spec["symbol"],

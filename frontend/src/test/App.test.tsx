@@ -247,4 +247,31 @@ describe("App", () => {
     expect(screen.getByText(/Araştırma sonucu; işlem yetkisi yok/)).toBeInTheDocument();
   });
 
+  it("opens the unified terminal without fabricating balances, news or agent connectivity", async () => {
+    const overview = {
+      observed_at: "2026-12-15T00:00:00+00:00",
+      trading_mode: "paper", real_orders_allowed: false, internal_kill_switch_active: false,
+      portfolio: { totals_by_currency: [], accounts: [], positions: [], position_count: 0, positions_truncated: false, daily_equity_change: null },
+      markets: [],
+      academy: { integrations: [], jobs: { queued: 0, running: 0, succeeded: 0, failed: 0 } },
+      office: { state: "not_connected", health: null },
+      etre: { status: "not_configured", cycle_fresh: false, summary: null },
+      bealod: { worker_running: false, watches: [], max_open_positions: 5 },
+      news: { status: "not_configured", items: [] },
+    };
+    mockFetch({ "/api/dashboard": overview, "/api/paper/accounts": [] });
+    render(<App />);
+    await login();
+    expect(await screen.findByText("Genel görünüm")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Ana Sayfa" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Henüz iç Paper hesabı yok.")).toBeInTheDocument();
+    expect(screen.getByText("Haber kaynağı henüz bağlı değil.")).toBeInTheDocument();
+    expect(screen.getByText(/Günlük özsermaye değişimi: bilinmiyor/)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Hisse Araştırma" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Menüyü aç veya kapat" }));
+    expect(screen.getByRole("button", { name: "Menüyü aç veya kapat" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Hesaplar" }));
+    expect(await screen.findByText("Henüz paper hesap yok.")).toBeInTheDocument();
+  });
+
 });

@@ -126,3 +126,35 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   The generic Binance Paper order API is blocked to avoid duplicate execution.
   Central risk synchronization, source identity attestation and runtime testing
   must precede operational integration.
+
+
+### V2.0.003-A — ETRE runtime boundary and audit
+
+- Verified legacy worker contract against Alodbe-Unified-Panel-bbb9d3c.zip:
+  the worker replaces status.json approximately every three seconds, and its
+  Binance snapshot includes last_cycle, entry_enabled, killed, blocks and
+  summary. The legacy worker remains unmodified.
+- Windows status reads share delete access so the worker can atomically publish
+  a replacement. Report freshness (20 seconds) and cycle freshness (90 seconds)
+  are checked independently. A fresh report is not independent identity proof.
+- Binance generic orders are blocked at both API and public ledger boundaries.
+  ALODBE's internal kill switch and risk limits do NOT control external ETRE;
+  the API and UI expose this boundary, and reject Binance limit updates.
+- Explicit read-only audit:
+  `python -m alodbe.markets.etre_audit --runtime <existing ETRE runtime directory>`
+  compares the report to its original SQLite Binance account, balance events,
+  open-position count and locked margin. Concurrent changes or mismatches block
+  reconciliation. Daily realized cash flow includes fees/funding; daily equity
+  change remains unknown without an actual UTC opening valuation. Market marks
+  are not independently verified. This is not trade authorization.
+- No deployment or worker launch. No real orders. Source package defaults are
+  not proof of the live configuration. Full runtime risk integration remains open.
+
+### V2.0.002-D — historical updates and data center
+
+- Incremental local equity imports for BIST, NASDAQ, NYSE and XETRA into the new
+  application's database, with dry-run by default and immutable provenance.
+- Bounded CSV imports, no conflicting overwrites, candle structure/closure
+  checks, conservative gap candidates and Academy dataset quality gates.
+- Authenticated Data Center panel shows sampled data quality. No holiday
+  calendar or automatic online stock downloads yet.

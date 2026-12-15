@@ -332,3 +332,37 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - API references: https://pytorch.org/get-started/previous-versions/,
   https://gymnasium.farama.org/api/env/,
   https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html.
+
+
+### V2.0.008-A — VectorBT and NautilusTrader historical replay
+
+- Use the full causal SMA20/50 reference order plan (not only the last 50
+  display rows) and observed daily opens. VectorBT 0.28.1 replays fixed
+  whole-share orders with configured fees and slippage; NautilusTrader
+  1.221.0 runs a separate backtest-only simulated exchange and strategy.
+- Nautilus daily-open quote ticks are modeled inputs, not historical
+  bid/ask or depth. Synthetic spread reflects configured slippage; assumed
+  depth covers the planned quantity. Six-decimal price and two-decimal
+  currency assumptions are explicit. No actual exchange tick size, market
+  liquidity, calendar or corporate-action verification is claimed.
+- Report actual simulator fills and recompute close-mark equity from them
+  with Decimal. Compare index, side, quantity, price and fees to the full
+  reference order plan; report missing/rejected fills or mismatches rather
+  than silently replacing them with expected fills. VectorBT native equity
+  is also checked. Nautilus native account equity is not yet independently
+  reconciled. This is execution-arithmetic research, not an independent
+  strategy selection or a market microstructure validation.
+- Each optional replay runs in one isolated child process, bounded to
+  5,000 bars, 4 MiB input and 180 seconds; one replay at a time within
+  the backend process. Concurrency with Academy training and total VPS RAM
+  still require a shared measured resource guard before deployment.
+- Existing authenticated Hisse Araştırma screen exposes native/optional
+  backtest engines. Both integrations advertise BACKTEST only; no training,
+  live clients, wallet, real orders, paper ledger changes or auto execution.
+- CI uses artificial fixture data and separate Python environments for
+  actual engine tests on Windows 2022 and Ubuntu. Pin Python 3.12 compatible
+  releases; optional VectorBT community license (Commons Clause) requires
+  review before commercial redistribution. No new external data source.
+- API references: https://vectorbt.dev/api/portfolio/base/,
+  https://pypi.org/project/vectorbt/0.28.1/,
+  https://pypi.org/project/nautilus-trader/1.221.0/.

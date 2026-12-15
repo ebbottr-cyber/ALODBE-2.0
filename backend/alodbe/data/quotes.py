@@ -58,6 +58,9 @@ class QuoteRegistry:
         self._clock = clock
         self._providers: dict[str, QuoteProvider] = {}
 
+    def is_configured(self, market_id: str) -> bool:
+        return market_id in self._providers
+
     def register(self, market_id: str, provider: QuoteProvider) -> None:
         if market_id in self._providers:
             raise ValueError("quote provider already registered")

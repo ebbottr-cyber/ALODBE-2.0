@@ -8,6 +8,7 @@ timestamp in seconds/milliseconds. Nothing is generated: if no file exists there
 from __future__ import annotations
 
 import csv
+import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -23,6 +24,9 @@ from alodbe.data.base import (
 )
 
 REQUIRED_COLUMNS = ("open_time", "open", "high", "low", "close", "volume")
+MAX_CSV_BYTES = 32 * 1024 * 1024
+MAX_CSV_ROWS = 100_000
+_SYMBOL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 def _parse_time(raw: str) -> datetime:
@@ -72,9 +76,18 @@ class CsvFileAdapter(DataSourceAdapter):
         end: datetime | None = None,
         limit: int | None = None,
     ) -> list[Candle]:
-        path = self.root / f"{symbol}_{Timeframe(timeframe).value}.csv"
+        if not _SYMBOL.fullmatch(symbol):
+            raise DataSourceError("invalid_csv_symbol")
+        if limit is not None and not 1 <= limit <= MAX_CSV_ROWS:
+            raise DataSourceError("invalid_csv_limit")
+        root = self.root.resolve()
+        path = (root / f"{symbol}_{Timeframe(timeframe).value}.csv").resolve()
+        if not path.is_relative_to(root):
+            raise DataSourceError("csv_path_outside_root")
         if not path.is_file():
             raise DataSourceError(f"no data file for {symbol} {timeframe}: {path.name}")
+        if path.stat().st_size > MAX_CSV_BYTES:
+            raise DataSourceError("csv_file_too_large")
         candles: list[Candle] = []
         with path.open(newline="", encoding="utf-8") as fh:
             reader = csv.DictReader(fh)
@@ -82,6 +95,8 @@ class CsvFileAdapter(DataSourceAdapter):
             if missing:
                 raise DataSourceError(f"{path.name}: missing columns {missing}")
             for lineno, row in enumerate(reader, start=2):
+                if lineno - 1 > MAX_CSV_ROWS + 1:
+                    raise DataSourceError("csv_row_limit")
                 try:
                     candle = Candle(
                         symbol=symbol,
@@ -93,7 +108,7 @@ class CsvFileAdapter(DataSourceAdapter):
                         close=Decimal(row["close"]),
                         volume=Decimal(row["volume"]),
                     )
-                except (InvalidOperation, ValueError) as exc:
+                except (InvalidOperation, ValueError, TypeError, OverflowError, OSError) as exc:
                     raise DataSourceError(f"{path.name}:{lineno}: {exc}") from exc
                 if start and candle.open_time < start:
                     continue

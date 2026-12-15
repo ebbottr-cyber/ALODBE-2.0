@@ -156,6 +156,27 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        4,
+        """
+        CREATE TABLE bealod_paper_intents (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            intent_key TEXT NOT NULL,
+            order_id INTEGER NOT NULL UNIQUE REFERENCES paper_orders(id),
+            mint TEXT NOT NULL,
+            pair_address TEXT NOT NULL,
+            quote_mint TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            quote_ref TEXT NOT NULL,
+            quote_observed_utc TEXT NOT NULL,
+            signal_utc TEXT,
+            raw_price_usd TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            PRIMARY KEY (account_id, intent_key),
+            UNIQUE (account_id, source_id, quote_ref)
+        );
+        """,
+    ),
 ]
 
 

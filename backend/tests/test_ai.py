@@ -16,24 +16,27 @@ from alodbe.services import build_services
 EXPECTED = {"lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
 
 
-def test_catalog_contains_all_seven_and_none_claims_ready(services):
+def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(services):
     items = services.integrations.all()
     assert {i.descriptor.id for i in items} == EXPECTED
     with pytest.raises(KeyError):
         services.integrations.get("freqai")
     for i in items:
-        assert i.adapter_implemented is False
-        assert i.status() is not IntegrationStatus.READY
-        expected = (
-            IntegrationStatus.INSTALLED_ADAPTER_PENDING
-            if i.package_installed()
-            else IntegrationStatus.NOT_INSTALLED
-        )
+        assert i.adapter_implemented == (i.descriptor.id in ("lightgbm", "river"))
+        expected = IntegrationStatus.NOT_INSTALLED
+        if i.package_installed():
+            expected = (
+                IntegrationStatus.READY
+                if i.adapter_implemented
+                else IntegrationStatus.INSTALLED_ADAPTER_PENDING
+            )
         assert i.status() is expected
+        if i.adapter_implemented:
+            assert i.descriptor.capabilities == (Capability.TRAIN,)
 
 
 def test_training_refused_for_unavailable_integration(services):
-    m = services.models.register("lgbm-bist", "lightgbm", "bist", {})
+    m = services.models.register("qlib-bist", "qlib", "bist", {})
     with pytest.raises(IntegrationUnavailableError):
         services.training.submit(
             m["id"], {"adapter_id": "csv", "symbol": "X", "timeframe": "1d"}, run_inline=True

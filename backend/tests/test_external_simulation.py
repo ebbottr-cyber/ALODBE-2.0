@@ -20,11 +20,7 @@ def sample_bars():
     bars = []
     for i in range(120):
         p = D(100 + i if i < 60 else 160 - (i - 60))
-        bars.append(
-            Candle(
-                "ABC", Timeframe.D1, start + timedelta(days=i), p, p, p, p, D("10000")
-            )
-        )
+        bars.append(Candle("ABC", Timeframe.D1, start + timedelta(days=i), p, p, p, p, D("10000")))
     return bars
 
 

@@ -3,27 +3,24 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: FOUNDATION V2.0.001** — temel altyapı. Sistem **yalnızca paper trading**
-> yapar; gerçek emir gönderen hiçbir kod yolu yoktur.
+> **Durum: V2.0.012 Windows kurulum adayı.** Kaynak kodu Paper ve araştırma
+> moduyla sınırlıdır. CI'dan geçen bileşenler, VPS'deki otomatik botların
+> çalıştığını veya gerçek piyasa performansını kanıtlamaz.
 
-## Neler var (bu sürümde gerçekten çalışan)
+- Altı piyasa, merkezi iç risk yönetimi, ayrı para birimli Paper defteri.
+- Binance ETRE dış worker raporu ve BEALOD gözlem/işlem altyapısı;
+  otomatik BEALOD yürütmesi için doğrulanmış işlem büyüklüğü kotasyonu bekleniyor.
+- LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma
+  adaptörleri; model aktivasyonu ve gerçek emirler kapalı.
+- Birleşik PWA terminali, Hisse Araştırma, Academy, mevcut AI Office köprüsü,
+  kaynak kontrolü ve ayrı salt okunur geçmiş veri arşivi.
+- Windows tek paket adayı: [Kurulum ve geri dönüş rehberi](docs/WINDOWS_INSTALL.md).
+  Paket ancak yeni Windows kurulum CI görevi geçtikten sonra yayımlanır.
 
-| Alan | Durum |
-|---|---|
-| FastAPI backend, tek port **8710** | Çalışıyor, testli |
-| SQLite WAL + sürümlü şema göçleri | Çalışıyor, testli |
-| 6 bağımsız piyasa motoru sözleşmesi (Binance Futures, BEALOD Solana, BIST, NASDAQ, NYSE, XETRA) | Kurallar, seanslar, sembol doğrulama testli |
-| Merkezi risk yöneticisi + global kill switch | Testli |
-| Paper trading defteri (nakit, pozisyon, gerçekleşen K/Z, komisyon) | Testli |
-| Veri kaynağı ortak arayüzü + yerel CSV adaptörü | Testli |
-| AI Academy: 7 entegrasyon sözleşmesi, model kayıt, eğitim işi servisi | Altyapı testli; **hiçbir ML adaptörü henüz uygulanmadı** |
-| Sistem sağlık API'si | Testli |
-| React + TypeScript + Vite PWA arayüzü | Derleniyor, testli |
-
-Binance USD-M için seçilen strateji mevcut ETRE_LEVERAGED_TREND paper motorudur.
-FreqAI kaldırıldı; ETRE worker bağlantısı ve doğrulaması henüz tamamlanmadı.
-
-Neyin **olmadığı** için bkz. [PROJECT_PLAN.md](PROJECT_PLAN.md) → "Bilinen eksikler".
+Eski ETRE motoru korunur. FreqAI yoktur. Gerçek veri aktarımı, canlı fiyatlar,
+haber kaynağı, ofis ajanlarının doğrulanması ve otomatik Paper işlem
+aktivasyonu kurulumdan ayrı kabul adımlarıdır. Ayrıntılar için
+[PROJECT_PLAN.md](PROJECT_PLAN.md).
 
 ## Hızlı başlangıç
 

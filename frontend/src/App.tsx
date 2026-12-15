@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { authenticate, clearAccessToken } from "./api/client";
 import { AIPanel } from "./components/AIPanel";
+import { DataCenterPanel } from "./components/DataCenterPanel";
 import { MarketsPanel } from "./components/MarketsPanel";
 import { PaperPanel } from "./components/PaperPanel";
 import { RiskPanel } from "./components/RiskPanel";
@@ -11,6 +12,7 @@ const TABS = [
   { id: "markets", label: "Piyasalar", el: <MarketsPanel /> },
   { id: "risk", label: "Risk", el: <RiskPanel /> },
   { id: "paper", label: "Paper", el: <PaperPanel /> },
+  { id: "data", label: "Veri Merkezi", el: <DataCenterPanel /> },
   { id: "ai", label: "AI Academy", el: <AIPanel /> },
 ] as const;
 

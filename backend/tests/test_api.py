@@ -128,9 +128,9 @@ def test_ai_endpoints(client):
     integrations = client.get("/api/ai/integrations").json()
     assert len(integrations) == 7
     ready_ids = {i["id"] for i in integrations if i["status"] == "ready"}
-    assert ready_ids <= {"lightgbm", "river", "qlib"}
+    assert ready_ids <= {"lightgbm", "river", "qlib", "pytorch", "rl"}
     assert all(i["id"] != "freqai" for i in integrations)
-    m = client.post("/api/ai/models", json={"name": "x", "integration": "pytorch"}).json()
+    m = client.post("/api/ai/models", json={"name": "x", "integration": "vectorbt"}).json()
     r = client.post(
         f"/api/ai/models/{m['id']}/train",
         json={"adapter_id": "csv", "symbol": "A", "timeframe": "1d"},

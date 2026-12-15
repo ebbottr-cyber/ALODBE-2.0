@@ -26,6 +26,13 @@ Neyin **olmadığı** için bkz. [PROJECT_PLAN.md](PROJECT_PLAN.md) → "Bilinen
 
 Gereksinimler: Python 3.12, Node.js 20+.
 
+Başlatmadan önce gerçek süreç ortamında `ALODBE_ACCESS_TOKEN` ayarlanmalıdır.
+Yerel olarak `python -c "import secrets; print(secrets.token_urlsafe(32))"` ile
+rastgele anahtar oluştur; GitHub'a, sohbetlere veya URL'lere yazma. Panelde bu
+anahtarla giriş yapılır. `.env.example` yalnızca örnektir, otomatik yüklenmez.
+Backend yalnızca loopback adresinde çalışır. Mobil erişim için ayrıca yetkili
+HTTPS reverse proxy yapılandırması gerekir.
+
 ```bash
 # Backend (Linux/macOS)
 python3.12 -m venv .venv
@@ -73,7 +80,10 @@ GitHub Actions bunları Ubuntu ve Windows Server 2022 üzerinde çalıştırır.
 | GET | `/api/ai/jobs` | Eğitim işleri |
 | GET | `/api/data/sources` | Veri adaptörleri |
 
-Etkileşimli dokümantasyon: `http://127.0.0.1:8710/docs`.
+Anonim Swagger/OpenAPI rotaları kapalıdır. `/api/auth/verify` korumalı giriş kontrolüdür.
+`/api/health` dışında API isteklerinde `Authorization: Bearer <token>` gerekir.
+`/api/data/observations` gözlem kaynaklarının yapılandırma durumunu bildirir.
+Binance ve Solana gözlem uçları varsayılan olarak kapalı, emir yürütmeden bağımsızdır.
 
 ## Güvenlik kuralları
 

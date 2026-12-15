@@ -93,6 +93,7 @@ def research(
         "coverage_verified": False,
         "corporate_actions_verified": False,
         "holiday_calendar_verified": False,
+        "liquidity_model_verified": False,
         "latest_bias": "HOLD",
         "metrics": None,
         "recent_simulated_trades": [],
@@ -121,8 +122,9 @@ def research(
         stamp = bar.open_time.astimezone(UTC)
         # Execute a previous signal only after its conservative close time.
         # An adjacent daily timestamp less than 24h later is not eligible.
+        # No hindsight gate using this bar's completed volume; liquidity is unmodeled.
         if previous_signal_at is not None and stamp >= previous_signal_at + DAY:
-            if recent_bias == "LONG_BIAS" and quantity == 0 and bar.volume > 0:
+            if recent_bias == "LONG_BIAS" and quantity == 0:
                 price = bar.open * (1 + slip)
                 unit_cost = price * (1 + fee_rate)
                 qty = min(cash, config.entry_budget) // unit_cost
@@ -142,7 +144,7 @@ def research(
                             "fee": str(fee),
                         }
                     )
-            elif recent_bias == "FLAT_BIAS" and quantity > 0 and bar.volume > 0:
+            elif recent_bias == "FLAT_BIAS" and quantity > 0:
                 price = bar.open * (1 - slip)
                 fee = quantity * price * fee_rate
                 cash += quantity * price - fee

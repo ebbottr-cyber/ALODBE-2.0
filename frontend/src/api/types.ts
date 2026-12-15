@@ -266,3 +266,28 @@ export interface ResearchArtifact {
   integrity_verified: boolean;
   execution_authorized: false;
 }
+
+export interface OfficeHealth {
+  state: "not_connected" | "health_reachable" | "health_degraded";
+  reason: string;
+  configured: boolean;
+  checked_at: string | null;
+  health: { ok: boolean; version: string; db: string; llm: string } | null;
+  agent_status_verified: false;
+  decision_exchange_enabled: false;
+  execution_authorized: false;
+  real_orders_allowed: false;
+}
+export interface OfficeSnapshot {
+  schema: "alodbe.office_snapshot.v1";
+  observed_at: string;
+  scope: "read_only_coordination";
+  real_orders_allowed: false;
+  office_execution_authorized: false;
+  decision_exchange_enabled: false;
+  internal_kill_switch_active: boolean;
+  external_etre_risk_linked: false;
+  markets: { id: string; state: string; paper_accounts_internal: number; external_execution: boolean }[];
+  training_job_counts: { queued: number; running: number; succeeded: number; failed: number };
+  office_health: OfficeHealth;
+}

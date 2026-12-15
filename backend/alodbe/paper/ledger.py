@@ -197,8 +197,19 @@ class PaperLedger:
         *,
         quote: ExecutionQuote | None = None,
     ) -> OrderResult:
-        # Runtime callers must resolve a server quote. The no-quote path is retained
-        # as a low-level primitive for isolated offline accounting/backtest tests.
+        if quote is None:
+            raise DataSourceError("execution_quote_required")
+        return self._record_order(account_id, engine, order, quote=quote)
+
+    def _record_order(
+        self,
+        account_id: int,
+        engine: MarketEngine,
+        order: OrderRequest,
+        *,
+        quote: ExecutionQuote | None = None,
+    ) -> OrderResult:
+        # Private accounting primitive. Only isolated offline tests may omit a quote.
         order = engine.validate_order(order)  # raises LiveTradingForbiddenError / validation
         with self._db.transaction() as conn:
             # Read the clock, risk configuration and account inside one write lock.

@@ -1,4 +1,20 @@
+export interface ResearchResources {
+  scope: "single_backend_research_admission";
+  active_workload: "training" | "simulation" | null;
+  admission_allowed: boolean;
+  reason: string;
+  memory_reason: string;
+  total_mib: number | null;
+  available_mib: number | null;
+  used_pct: number | null;
+  min_available_mib: number;
+  max_used_pct: number;
+  hard_memory_limit: false;
+  existing_services_controlled: false;
+}
+
 export interface HealthDetailed {
+  research_resources?: ResearchResources;
   status: "ok" | "degraded";
   foundation: string;
   version: string;
@@ -301,6 +317,7 @@ export interface TerminalCurrencyTotal {
   open_positions: number;
 }
 export interface TerminalOverview {
+  research_resources?: ResearchResources;
   observed_at: string;
   trading_mode: "paper";
   real_orders_allowed: false;

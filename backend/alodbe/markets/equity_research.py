@@ -72,6 +72,8 @@ def research(
     bars: Sequence[Candle],
     now: datetime,
     config: ReplayConfig,
+    *,
+    trade_plan: list[dict] | None = None,
 ) -> dict:
     if engine.spec.asset_class is not AssetClass.EQUITY:
         raise DataSourceError("equity_market_required")
@@ -179,6 +181,8 @@ def research(
             previous_signal_at = stamp
 
     equity = cash + quantity * bars[-1].close
+    if trade_plan is not None:
+        trade_plan.extend(trades)
     return {
         **base,
         "status": "RESEARCH_COMPLETE",

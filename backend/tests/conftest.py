@@ -9,12 +9,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from alodbe.config import Settings
+from alodbe.core import resources
 from alodbe.core.clock import FixedClock
 from alodbe.main import create_app
 from alodbe.services import Services, build_services
 
 # Tuesday 2026-12-15 15:00 UTC: BIST, XETRA, NASDAQ and NYSE regular sessions all open.
 ALL_OPEN = datetime(2026, 12, 15, 15, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def deterministic_research_memory(monkeypatch):
+    # Admission policy tests use explicit samples, not the CI machine's changing free RAM.
+    # The real OS measurement has its own smoke test.
+    monkeypatch.setattr(
+        resources, "probe_memory", lambda: resources.MemorySample(20 * 1024**3, 10 * 1024**3)
+    )
 
 
 @pytest.fixture

@@ -8,8 +8,10 @@ import { OfficePanel } from "./components/OfficePanel";
 import { PaperPanel } from "./components/PaperPanel";
 import { RiskPanel } from "./components/RiskPanel";
 import { SystemPanel } from "./components/SystemPanel";
+import { TerminalHome } from "./components/TerminalHome";
 
 const TABS = [
+  { id: "home", label: "Ana Sayfa", el: null },
   { id: "system", label: "Sistem", el: <SystemPanel /> },
   { id: "markets", label: "Piyasalar", el: <MarketsPanel /> },
   { id: "risk", label: "Risk", el: <RiskPanel /> },
@@ -21,7 +23,8 @@ const TABS = [
 ] as const;
 
 export default function App() {
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("system");
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("home");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +34,8 @@ export default function App() {
     clearAccessToken();
     setAuthenticated(false);
     setToken("");
-    setTab("system");
+    setTab("home");
+    setMenuOpen(false);
   }
 
   useEffect(() => {
@@ -84,21 +88,32 @@ export default function App() {
     );
   }
   const current = TABS.find((t) => t.id === tab)!;
+  function navigate(next: (typeof TABS)[number]["id"]) {
+    setTab(next);
+    setMenuOpen(false);
+  }
   return (
-    <div className="app">
-      <header>
-        <h1>ALODBE <span>2.0</span></h1>
-        <span className="badge warn" title="Gerçek emir gönderimi devre dışı">PAPER TRADING</span>
+    <div className="app terminal-shell">
+      <header className="terminal-header">
+        <div className="terminal-brand">
+          <button type="button" className="menu-toggle secondary-button" aria-label="Menüyü aç veya kapat" aria-controls="terminal-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
+          <h1>ALODBE <span>2.0</span></h1>
+        </div>
+        <div className="terminal-actions">
+          <span className="badge warn" title="Gerçek emir gönderimi devre dışı">PAPER TRADING</span>
+          <button type="button" className="secondary-button" onClick={logout}>Çıkış yap</button>
+        </div>
       </header>
-      <button type="button" onClick={logout}>Çıkış yap</button>
-      <nav role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={t.id === tab} onClick={() => setTab(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
-      <main>{current.el}</main>
+      <div className="terminal-layout">
+        <nav id="terminal-nav" className={menuOpen ? "terminal-nav menu-open" : "terminal-nav"} role="tablist" aria-label="Terminal menüsü">
+          {TABS.map((t) => (
+            <button key={t.id} role="tab" aria-selected={t.id === tab} onClick={() => navigate(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        <main className="terminal-main">{tab === "home" ? <TerminalHome navigate={navigate} /> : current.el}</main>
+      </div>
     </div>
   );
 }

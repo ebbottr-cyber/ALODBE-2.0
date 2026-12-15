@@ -66,3 +66,15 @@
 
 Bu bir geliştirme taslağıdır; CI sonuçları ayrıca doğrulanır.
 VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
+
+
+### V2.0.002-B — offline history migration
+
+- Six market-specific V131 snapshot adapters; USD-M excludes COIN-M.
+- Explicit read-only SQLite backup command, schema and integrity checks, no overwrite.
+- Market-specific CSV directories and Academy dataset market validation.
+- Market API and UI distinguish history availability from execution quote configuration.
+- See [V131 history migration](docs/V131_HISTORY.md).
+- This code has not migrated the real VPS database. Source authorization, live
+  Binance activation, live Solana/equities providers, authentication, exchange
+  filters, funding/margin/liquidation and mark-to-market risk are still pending.

@@ -17,6 +17,7 @@ from alodbe.ai.contracts import (
     TrainingDataset,
 )
 from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
+from alodbe.ai.supervised import EQUITIES, MAX_BARS
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import Timeframe
@@ -178,8 +179,19 @@ class TrainingService:
         adapter = self._data.get(dataset["adapter_id"])  # KeyError if unknown
         if model["market_id"] and model["market_id"] not in adapter.info.markets:
             raise ValueError("dataset_market_mismatch")
+        if model["integration"] in ("lightgbm", "river"):
+            if model["market_id"] not in EQUITIES or dataset["timeframe"] != "1d":
+                raise ValueError("equity_daily_training_only")
+            if adapter.info.requires_network:
+                raise ValueError("supervised_training_requires_local_history")
+            if model["params"]:
+                raise ValueError("supervised_v1_requires_fixed_default_parameters")
         now = utc_iso(self._clock.now())
         with self._db.transaction() as conn:
+            if conn.execute(
+                "SELECT 1 FROM ai_training_jobs WHERE status IN ('queued','running') LIMIT 1"
+            ).fetchone():
+                raise ValueError("training_worker_busy")
             cur = conn.execute(
                 "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
                 (model_id, "queued", json.dumps(dataset), now),
@@ -204,14 +216,21 @@ class TrainingService:
         integration = self._integrations.get(model["integration"])
         spec = job["dataset"]
         self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
-        self._models.set_status(model["id"], "training")
+        self._models.set_status(model["id"], "training", metrics=None, artifact_path=None)
         try:
             adapter = self._data.get(spec["adapter_id"])
             start = datetime.fromisoformat(spec["start"]) if spec.get("start") else None
             end = datetime.fromisoformat(spec["end"]) if spec.get("end") else None
-            candles = adapter.fetch_candles(
-                spec["symbol"], Timeframe(spec["timeframe"]), start, end
-            )
+            if model["integration"] in ("lightgbm", "river"):
+                candles = adapter.fetch_candles(
+                    spec["symbol"], Timeframe(spec["timeframe"]), start, end, limit=MAX_BARS + 1
+                )
+                if len(candles) > MAX_BARS:
+                    raise ValueError("training_date_range_exceeds_10000_bars")
+            else:
+                candles = adapter.fetch_candles(
+                    spec["symbol"], Timeframe(spec["timeframe"]), start, end
+                )
             market_id = model["market_id"]
             if market_id is None and len(adapter.info.markets) == 1:
                 market_id = adapter.info.markets[0]
@@ -237,7 +256,7 @@ class TrainingService:
             self._update_job(
                 job_id, status="failed", error=str(exc), finished_at=utc_iso(self._clock.now())
             )
-            self._models.set_status(model["id"], "failed")
+            self._models.set_status(model["id"], "failed", metrics=None, artifact_path=None)
             return
         self._update_job(
             job_id,

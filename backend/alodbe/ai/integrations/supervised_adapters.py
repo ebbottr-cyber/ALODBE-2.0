@@ -60,9 +60,7 @@ def train_river(params: dict[str, Any], dataset: TrainingDataset) -> TrainingRes
         classifier.learn_one(scaler.transform_one(sample.x), bool(sample.y))
 
     def probabilities(rows):
-        return [
-            float(classifier.predict_proba_one(scaler.transform_one(s.x))[True]) for s in rows
-        ]
+        return [float(classifier.predict_proba_one(scaler.transform_one(s.x))[True]) for s in rows]
 
     metrics = evaluate(
         split, probabilities(split.validation), probabilities(split.test), "river", version("river")

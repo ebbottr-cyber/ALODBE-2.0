@@ -17,6 +17,7 @@ from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.core.safety import TradingMode
 from alodbe.markets.base import MarketEngine, OrderRequest
+from alodbe.markets.bealod_strategy import MAX_OPEN_POSITIONS as BEALOD_MAX_OPEN_POSITIONS
 from alodbe.risk.models import AccountSnapshot, RiskDecision, RiskLimits
 
 KILL_SWITCH_KEY = "risk.kill_switch"
@@ -51,10 +52,15 @@ class RiskManager:
         row = conn.execute(
             "SELECT payload FROM risk_limits WHERE market_id=?", (market_id,)
         ).fetchone()
-        return RiskLimits.model_validate_json(row["payload"]) if row else RiskLimits()
+        limits = RiskLimits.model_validate_json(row["payload"]) if row else RiskLimits()
+        if market_id == "bealod_solana" and limits.max_open_positions > BEALOD_MAX_OPEN_POSITIONS:
+            return limits.model_copy(update={"max_open_positions": BEALOD_MAX_OPEN_POSITIONS})
+        return limits
 
     def set_limits(self, engine: MarketEngine, limits: RiskLimits) -> RiskLimits:
         spec = engine.spec
+        if spec.id == "bealod_solana" and limits.max_open_positions > BEALOD_MAX_OPEN_POSITIONS:
+            raise ValueError("BEALOD maximum open positions is five")
         if limits.max_leverage > spec.max_leverage:
             raise ValueError(f"max_leverage exceeds {spec.name} maximum of {spec.max_leverage}")
         if limits.allow_short and not spec.supports_short:
@@ -112,7 +118,10 @@ class RiskManager:
             reasons.append("max_position_notional_exceeded")
 
         open_symbols = {p.symbol for p in snapshot.positions if p.quantity != 0}
-        if current_qty == 0 and new_qty != 0 and len(open_symbols) >= limits.max_open_positions:
+        max_open = limits.max_open_positions
+        if engine.id == "bealod_solana":
+            max_open = min(max_open, BEALOD_MAX_OPEN_POSITIONS)
+        if current_qty == 0 and new_qty != 0 and len(open_symbols) >= max_open:
             reasons.append("max_open_positions_reached")
 
         if increases_risk:

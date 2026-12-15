@@ -144,7 +144,8 @@ def test_serves_built_frontend_and_keeps_api_404(settings, clock, tmp_path):
 
     s = replace(settings, frontend_dist=dist)
     svc = build_services(s, clock=clock)
-    with TestClient(create_app(services=svc)) as c:
+    headers = {"Authorization": f"Bearer {s.access_token}"}
+    with TestClient(create_app(services=svc), headers=headers) as c:
         assert "ALODBE" in c.get("/").text
         assert "ALODBE" in c.get("/paper").text  # SPA fallback
         assert c.get("/manifest.webmanifest").text == "{}"

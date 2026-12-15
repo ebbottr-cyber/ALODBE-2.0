@@ -37,7 +37,7 @@ def audit_runtime(root: Path, now: datetime) -> dict:
         "currency": "USDT",
         "real_orders_allowed": False,
         "execution_authorized": False,
-        "source_opened_read_only": True,
+        "source_write_allowed": False,
         "status": "unreconciled",
         "checks": {},
         "today_realized_cash_flow": None,
@@ -103,6 +103,10 @@ def audit_runtime(root: Path, now: datetime) -> dict:
     if after != before or (last_event is not None and last_event > stamp):
         return {**result, "reason": "concurrent_worker_update_retry"}
     summary = before["summary"]
+    if any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in totals.values()):
+        return {**result, "reason": "invalid_ledger_totals"}
+    if not isinstance(cash_flow, (int, float)) or not math.isfinite(cash_flow):
+        return {**result, "reason": "invalid_daily_cash_flow"}
     expected = {
         "available": sum(totals.values()),
         "locked_margin": positions[1],
@@ -130,6 +134,7 @@ def audit_runtime(root: Path, now: datetime) -> dict:
         len(openings) == 1
         and other_flows == 0
         and equity is not None
+        and isinstance(openings[0][0], (int, float))
         and math.isfinite(openings[0][0])
     ):
         equity_change = equity - openings[0][0]

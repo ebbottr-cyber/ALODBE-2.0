@@ -54,9 +54,10 @@ def test_market_identity_and_time_filter(source, tmp_path):
     assert len(candles) == 2 and candles[0].close == Decimal("11")
     assert candles[0].open_time == datetime(2026, 1, 1, tzinfo=UTC)
     assert bist.fetch_candles("XBIST:ABC", Timeframe.D1, limit=1) == candles[-1:]
-    assert bist.fetch_candles(
-        "XBIST:ABC", Timeframe.D1, start=datetime(2026, 1, 2, tzinfo=UTC)
-    ) == candles[-1:]
+    assert (
+        bist.fetch_candles("XBIST:ABC", Timeframe.D1, start=datetime(2026, 1, 2, tzinfo=UTC))
+        == candles[-1:]
+    )
     assert bist.fetch_candles("ABC", Timeframe.D1) == []
     for market in ("nasdaq", "nyse"):
         adapter = V131ArchiveAdapter(target, market)

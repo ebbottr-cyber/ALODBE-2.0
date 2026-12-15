@@ -1,4 +1,4 @@
-import type { AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -56,6 +56,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<HealthDetailed>("/api/health/detailed"),
+  officeStatus: () => request<OfficeHealth>("/api/office/status"),
+  officeSnapshot: () => request<OfficeSnapshot>("/api/office/snapshot"),
   markets: () => request<Market[]>("/api/markets"),
   etreStatus: () => request<EtreStatus>("/api/markets/binance_futures/etre"),
   bealodShadow: () => request<BealodShadowStatus>("/api/markets/bealod_solana/shadow"),

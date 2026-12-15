@@ -151,4 +151,52 @@ describe("App", () => {
     expect(screen.getByText(/tam veri veya işlem onayı değildir/)).toBeInTheDocument();
   });
 
+  it("runs historical equity research using operator parameters without sending orders", async () => {
+    const sources = [{
+      id: "csv_bist", name: "History", markets: ["bist"], is_free: true,
+      requires_network: false, state: "ready", detail: "test fixture",
+    }];
+    const report = {
+      market_id: "bist", instrument_id: "ABC", status: "RESEARCH_COMPLETE",
+      reason: "HISTORICAL_SIMULATION_NOT_EXECUTION", currency: "TRY",
+      latest_bias: "LONG_BIAS", sample_limit: 500, quality: { rows: 55 },
+      metrics: {
+        initial_cash: "10000", ending_equity_close_mark: "10020",
+        net_pnl_close_mark: "20", return_pct: "0.2",
+        max_drawdown_pct_close_marks: "0.1", fees_paid: "1", simulated_trade_count: 1,
+      },
+      recent_simulated_trades: [],
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.method ?? "GET").toBe("GET");
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      if (url === "/api/health/detailed") return new Response(JSON.stringify(health));
+      if (url === "/api/data/sources") return new Response(JSON.stringify(sources));
+      if (url.startsWith("/api/markets/bist/equity-research?")) {
+        const params = new URLSearchParams(url.split("?")[1]);
+        expect(params.get("initial_cash")).toBe("10000");
+        expect(params.get("entry_budget")).toBe("1000");
+        expect(params.get("fee_bps")).toBe("10");
+        expect(params.get("slippage_bps")).toBe("20");
+        expect(params.get("adapter_id")).toBe("csv_bist");
+        return new Response(JSON.stringify(report));
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Hisse Araştırma" }));
+    await screen.findByRole("option", { name: "csv_bist — ready" });
+    fireEvent.change(screen.getByLabelText("Enstrüman kimliği"), { target: { value: "ABC" } });
+    fireEvent.change(screen.getByLabelText("Araştırma sermayesi (TRY)"), { target: { value: "10000" } });
+    fireEvent.change(screen.getByLabelText("Azami işlem bütçesi (TRY)"), { target: { value: "1000" } });
+    fireEvent.change(screen.getByLabelText("Komisyon (baz puan)"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Fiyat kayması (baz puan)"), { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Geçmiş veri testini çalıştır" }));
+    expect(await screen.findByText(/Geçmiş veri simülasyonu tamamlandı/)).toBeInTheDocument();
+    expect(screen.getByText("LONG_BIAS")).toBeInTheDocument();
+    expect(screen.getByText(/gerçekleşmiş performans değildir/)).toBeInTheDocument();
+  });
+
 });

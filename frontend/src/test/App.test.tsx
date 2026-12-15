@@ -57,6 +57,7 @@ describe("App", () => {
     render(<App />);
     expect(screen.getByText("PAPER TRADING")).toBeInTheDocument();
     await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
     await waitFor(() => expect(screen.getByText(/FOUNDATION V2.0.001/)).toBeInTheDocument());
     expect(screen.getByText(/gerçek emir yok/)).toBeInTheDocument();
     expect(screen.getAllByText("Bağlı değil").length).toBeGreaterThan(0);
@@ -69,6 +70,7 @@ describe("App", () => {
     }));
     render(<App />);
     await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
     await waitFor(() => expect(screen.getByText(/Backend'e ulaşılamadı: offline/)).toBeInTheDocument());
   });
 
@@ -111,6 +113,7 @@ describe("App", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
     await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
     await screen.findByText(/FOUNDATION V2.0.001/);
     expect(JSON.stringify(localStorage)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(sessionStorage)).not.toContain(TEST_TOKEN);

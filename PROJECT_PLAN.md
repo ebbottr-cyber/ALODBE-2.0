@@ -78,3 +78,21 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - This code has not migrated the real VPS database. Source authorization, live
   Binance activation, live Solana/equities providers, authentication, exchange
   filters, funding/margin/liquidation and mark-to-market risk are still pending.
+
+
+### V2.0.002-C — authentication and read-only crypto observation
+
+- Mandatory single-operator bearer secret (32-128 URL-safe characters), loopback-only
+  bind, constant-time comparison and no-store API responses. Only basic liveness
+  is public. Anonymous Swagger/OpenAPI is disabled.
+- PWA login/logout; token stays in browser memory, never URL or local storage.
+- Explicit opt-in Binance USD-M order-book observations and DEX Screener Solana
+  pool observations; no provider registered in the execution registry.
+- Solana USD prices and SOL prices are separate; SOL price only for verified WSOL
+  quote mint. Retrieved time is not a verified exchange event timestamp.
+- API references: https://docs.dexscreener.com/api/reference and Binance USD-M
+  market-data documentation. Terms/authorization and network tests remain pending.
+- Test data is fixture-only. No source enabled, old service changed, database
+  migrated or VPS deployed. Live equities updates and execution model remain pending.
+- Authentication is single-operator, not multi-user RBAC; TLS reverse proxy,
+  rate limits, secret rotation procedure and deployment validation remain required.

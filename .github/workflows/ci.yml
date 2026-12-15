@@ -19,7 +19,19 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format; actions/checkout initializes a
+      # SHA-1 repository and cannot fetch it, so the commit is fetched explicitly.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 --no-tags \
+            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='checked out %H'
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -34,7 +46,19 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format; actions/checkout initializes a
+      # SHA-1 repository and cannot fetch it, so the commit is fetched explicitly.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 --no-tags \
+            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='checked out %H'
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

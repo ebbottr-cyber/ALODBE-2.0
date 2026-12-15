@@ -27,7 +27,6 @@ ai-vectorbt = ["vectorbt>=0.26"]
 ai-qlib = ["pyqlib>=0.9"]
 ai-rl = ["gymnasium>=0.29", "stable-baselines3>=2.3"]
 ai-nautilus = ["nautilus_trader>=1.190"]
-# FreqAI ships inside freqtrade; install freqtrade separately if needed.
 
 [project.scripts]
 alodbe = "alodbe.__main__:main"

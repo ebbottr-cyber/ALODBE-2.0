@@ -88,3 +88,20 @@ def test_limits_validated_against_market_spec(services, nasdaq):
     bf = services.markets.get("binance_futures")
     saved = services.risk.set_limits(bf, RiskLimits(max_leverage=Decimal("5"), allow_short=True))
     assert services.risk.get_limits("binance_futures") == saved
+
+
+@pytest.mark.parametrize(
+    ("position_qty", "side", "trade_qty"),
+    [("5", "sell", "6"), ("5", "sell", "10"), ("-5", "buy", "6")],
+)
+def test_flip_is_new_exposure_after_daily_loss(services, nasdaq, position_qty, side, trade_qty):
+    held = [PositionView("AAPL", Decimal(position_qty), Decimal("100"))]
+    d = check(
+        services,
+        nasdaq,
+        order(side=side, qty=trade_qty),
+        snap(positions=held, realized_today="-250"),
+        allow_short=True,
+    )
+    assert not d.approved
+    assert "max_daily_loss_reached" in d.reasons

@@ -36,7 +36,12 @@ def detailed(services: Svc, response: Response) -> dict:
     now = services.clock.now()
     db = services.db.health()
     engines = [
-        {"id": e.id, "state": e.state().value, "session_open_now": e.is_session_open(now)}
+        {
+            "id": e.id,
+            "state": e.state().value,
+            "session_open_now": e.is_session_open(now),
+            "execution_quote_configured": services.quotes.is_configured(e.id),
+        }
         for e in services.markets.all()
     ]
     integrations = [

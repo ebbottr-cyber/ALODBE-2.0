@@ -46,6 +46,19 @@ jobs:
         env:
           ALODBE_REQUIRE_ML_TESTS: "1"
         run: python -m pytest tests/test_supervised.py
+      - name: Install and test Qlib in isolated Python environment
+        shell: bash
+        env:
+          ALODBE_REQUIRE_QLIB_TESTS: "1"
+        run: |
+          python -m venv .qlib-ci
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py=".qlib-ci/Scripts/python.exe"
+          else
+            py=".qlib-ci/bin/python"
+          fi
+          "$py" -m pip install --only-binary=pyqlib -e ".[dev,ai-qlib]"
+          "$py" -m pytest tests/test_supervised.py -k qlib
 
   frontend:
     runs-on: ubuntu-latest

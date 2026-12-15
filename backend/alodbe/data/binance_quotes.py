@@ -16,12 +16,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import (
-    HTTPRedirectHandler,
-    ProxyHandler,
-    Request,
-    build_opener,
-)
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from alodbe.data.base import DataSourceError
 from alodbe.data.quotes import ExecutionQuote
@@ -92,7 +87,7 @@ class BinancePublicQuotes:
             bid_qty = Decimal(payload["bidQty"])
             ask_qty = Decimal(payload["askQty"])
             timestamp = payload["time"]
-            if type(timestamp) is not int or timestamp <= 0:
+            if not isinstance(timestamp, int) or isinstance(timestamp, bool) or timestamp <= 0:
                 raise ValueError("invalid timestamp")
             observed = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=timestamp)
         except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError) as exc:

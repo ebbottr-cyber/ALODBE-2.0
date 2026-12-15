@@ -108,6 +108,9 @@ class AIIntegration(ABC):
             f"{self.descriptor.name}: predict adapter not implemented"
         )
 
+    def backtest(self, plan: dict[str, Any]) -> dict[str, Any]:
+        raise IntegrationUnavailableError(f"{self.descriptor.name}: backtest adapter not implemented")
+
     def describe(self) -> dict[str, Any]:
         d = self.descriptor
         return {

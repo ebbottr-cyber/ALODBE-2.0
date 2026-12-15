@@ -170,3 +170,19 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   fee, slippage and observation freshness parameters remain unchanged.
 - Observation-based signals are not executable quotes. No live or automatic
   paper fills have been enabled. Other market limits are unchanged.
+
+
+### V2.0.003-B — persistent BEALOD shadow observation service
+
+- Explicit mint, pool and quote-mint watchlist, maximum ten watched mints.
+- Opt-in single background thread within the existing backend; disabled by
+  default and requires a configured Solana observation source and watchlist.
+- Database-reserved polling: one attempt per ten seconds overall and per-mint
+  cooldown of 60 seconds. Last 24 hours of observation data retained while scanning.
+- Causal SMA 3/5 excludes the newest sample from signal inputs; requires at least
+  six observations and rejects mixed pools, stale or irregular samples.
+- Failed or missing latest observations produce HOLD, not cached entry approval.
+- Read-only authenticated market status API and terminal market card.
+- Five-position risk cap remains enforced. No execution quotes, automatic fills,
+  on-chain transactions or USD-to-SOL conversion are implemented by this service.
+- Source permission and real network/runtime validation are still pending.

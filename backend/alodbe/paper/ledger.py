@@ -191,11 +191,12 @@ class PaperLedger:
         self, account_id: int, engine: MarketEngine, order: OrderRequest
     ) -> OrderResult:
         order = engine.validate_order(order)  # raises LiveTradingForbiddenError / validation
-        now = self._clock.now()
-        now_iso = utc_iso(now)
-        limits = self._risk.get_limits(engine.id)
-        kill_switch = self._risk.kill_switch_active()
         with self._db.transaction() as conn:
+            # Read the clock, risk configuration and account inside one write lock.
+            now = self._clock.now()
+            now_iso = utc_iso(now)
+            limits = self._risk.get_limits(engine.id, conn=conn)
+            kill_switch = self._risk.kill_switch_active(conn=conn)
             account = self._account_row(conn, account_id)
             if account["market_id"] != engine.id:
                 raise LedgerError(

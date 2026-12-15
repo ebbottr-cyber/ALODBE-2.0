@@ -1,7 +1,7 @@
 """Descriptors of the seven AI Academy tools.
 
-Five training adapters implement bounded historical research. VectorBT and
-NautilusTrader are pending. No integration is authorized to trade.
+Five training and two simulation adapters implement bounded historical research.
+No integration is authorized to trade.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from alodbe.ai.integrations.qlib_adapter import train_qlib
 from alodbe.ai.integrations.rl_adapter import train_rl
 from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river
 from alodbe.ai.integrations.torch_adapter import train_pytorch
+from alodbe.ai.simulation import execute_replay
 
 C = Capability
 
@@ -112,28 +113,39 @@ class ReinforcementLearningIntegration(AIIntegration):
 
 
 class VectorBTIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="vectorbt",
         name="VectorBT",
-        role="Vectorized backtesting and parameter sweeps",
-        python_modules=("vectorbt",),
+        role="Independent vectorized fill replay of the causal equity plan",
+        python_modules=("vectorbt", "numpy", "pandas"),
         install_hint="pip install -e .[ai-vectorbt]",
         capabilities=(C.BACKTEST,),
         license="Apache-2.0 with Commons Clause",
+        notes=("Community version only; research replay, not commercial redistribution approval.",),
     )
+
+    def backtest(self, plan: dict) -> dict:
+        self.ensure_ready(C.BACKTEST)
+        return execute_replay("vectorbt", plan)
 
 
 class NautilusTraderIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="nautilus",
         name="NautilusTrader",
         role="Event-driven backtesting / execution simulation",
-        python_modules=("nautilus_trader",),
+        python_modules=("nautilus_trader", "pandas"),
         install_hint="pip install -e .[ai-nautilus]",
-        capabilities=(C.BACKTEST, C.EXECUTION_SIMULATION),
+        capabilities=(C.BACKTEST,),
         license="LGPL-3.0",
-        notes=("Only backtest/sandbox components; no live venue clients are configured.",),
+        notes=("Modeled daily-open quote replay; no real order book or live venue.",),
     )
+
+    def backtest(self, plan: dict) -> dict:
+        self.ensure_ready(C.BACKTEST)
+        return execute_replay("nautilus", plan)
 
 
 ALL_INTEGRATIONS: tuple[type[AIIntegration], ...] = (

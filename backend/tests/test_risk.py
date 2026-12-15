@@ -112,9 +112,8 @@ def test_bealod_allows_fifth_but_rejects_sixth_position(services):
     held = [PositionView(f"S{i}", Decimal("1"), Decimal("10")) for i in range(5)]
     assert services.risk.get_limits(engine.id).max_open_positions == 5
     assert check(services, engine, order(), snap(positions=held[:4])).approved
-    assert "max_open_positions_reached" in check(
-        services, engine, order(), snap(positions=held), max_open_positions=10
-    ).reasons
+    decision = check(services, engine, order(), snap(positions=held), max_open_positions=10)
+    assert "max_open_positions_reached" in decision.reasons
     assert check(services, engine, order(symbol="S0", side="sell"), snap(positions=held)).approved
     with pytest.raises(ValueError, match="BEALOD maximum open positions is five"):
         services.risk.set_limits(engine, RiskLimits(max_open_positions=6))

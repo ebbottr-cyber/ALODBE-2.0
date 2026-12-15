@@ -22,7 +22,8 @@ def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(servi
     with pytest.raises(KeyError):
         services.integrations.get("freqai")
     for i in items:
-        assert i.adapter_implemented == (i.descriptor.id in ("lightgbm", "river", "qlib"))
+        implemented = {"lightgbm", "river", "qlib", "pytorch", "rl"}
+        assert i.adapter_implemented == (i.descriptor.id in implemented)
         expected = IntegrationStatus.NOT_INSTALLED
         if i.package_installed():
             expected = (
@@ -36,7 +37,7 @@ def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(servi
 
 
 def test_training_refused_for_unavailable_integration(services):
-    m = services.models.register("pytorch-bist", "pytorch", "bist", {})
+    m = services.models.register("vectorbt-bist", "vectorbt", "bist", {})
     with pytest.raises(IntegrationUnavailableError):
         services.training.submit(
             m["id"], {"adapter_id": "csv", "symbol": "X", "timeframe": "1d"}, run_inline=True

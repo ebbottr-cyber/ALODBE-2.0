@@ -1,6 +1,6 @@
 """Descriptors of the seven AI Academy tools.
 
-LightGBM and River implement bounded historical research training. The remaining
+LightGBM, River and Qlib implement bounded historical research training. The remaining
 adapters are pending. No integration is authorized to trade.
 """
 
@@ -13,6 +13,7 @@ from alodbe.ai.contracts import (
     TrainingDataset,
     TrainingResult,
 )
+from alodbe.ai.integrations.qlib_adapter import train_qlib
 from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river
 
 C = Capability
@@ -28,7 +29,7 @@ class LightGBMIntegration(AIIntegration):
         install_hint="pip install -e .[ai-lightgbm]",
         capabilities=(C.TRAIN,),
         license="MIT",
-        notes=("Historical evaluation only; predictor persistence and deployment are pending.",),
+        notes=("Historical evaluation and saved snapshots only; deployment is pending.",),
     )
 
     def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
@@ -46,7 +47,7 @@ class RiverIntegration(AIIntegration):
         install_hint="pip install -e .[ai-river]",
         capabilities=(C.TRAIN,),
         license="BSD-3-Clause",
-        notes=("Chronological historical updates only; live updates and persistence are pending.",),
+        notes=("Historical updates and frozen snapshots only; live updates are pending.",),
     )
 
     def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
@@ -55,16 +56,21 @@ class RiverIntegration(AIIntegration):
 
 
 class QlibIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="qlib",
         name="Microsoft Qlib",
         role="Quant research platform: factor/alpha research for equity markets",
-        python_modules=("qlib",),
+        python_modules=("qlib", "pandas", "sklearn", "threadpoolctl"),
         install_hint="pip install -e .[ai-qlib]",
-        capabilities=(C.TRAIN, C.PREDICT, C.BACKTEST, C.FEATURE_PIPELINE),
+        capabilities=(C.TRAIN,),
         license="MIT",
-        notes=("Requires Qlib-formatted data built from free sources.",),
+        notes=("Local in-memory DatasetH and ridge research; no remote data or live workflow.",),
     )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_qlib(params, dataset)
 
 
 class PyTorchIntegration(AIIntegration):

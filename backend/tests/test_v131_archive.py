@@ -39,7 +39,7 @@ def test_snapshot_is_read_only_and_cannot_overwrite(source, tmp_path):
     target = create_snapshot(source, tmp_path / "new")
     assert target.is_file() and target != source
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
-    with open_read_only(target) as conn, pytest.raises(DataSourceError):
+    with pytest.raises(DataSourceError), open_read_only(target) as conn:
         conn.execute("DELETE FROM bars")
     with pytest.raises(FileExistsError):
         create_snapshot(source, tmp_path / "new")

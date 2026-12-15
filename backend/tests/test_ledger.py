@@ -114,3 +114,29 @@ def test_account_market_mismatch_and_validation(services):
     with pytest.raises(LedgerError):
         services.ledger.create_account(nasdaq, "t", D("0"), D("0"))
     assert acc["currency"] == "USD"
+
+
+def test_order_reads_risk_state_inside_same_write_transaction(services, monkeypatch):
+    engine = services.markets.get("nasdaq")
+    account = services.ledger.create_account(engine, "atomic", D("1000"), D("0"))
+    services.risk.set_kill_switch(True)
+    get_limits = services.risk.get_limits
+    get_kill_switch = services.risk.kill_switch_active
+    connections = []
+
+    def checked_limits(market_id, conn=None):
+        assert conn is not None and conn.in_transaction
+        connections.append(conn)
+        return get_limits(market_id, conn=conn)
+
+    def checked_kill_switch(conn=None):
+        assert conn is not None and conn.in_transaction
+        assert connections and connections[0] is conn
+        return get_kill_switch(conn=conn)
+
+    monkeypatch.setattr(services.risk, "get_limits", checked_limits)
+    monkeypatch.setattr(services.risk, "kill_switch_active", checked_kill_switch)
+    result = services.ledger.place_order(account["id"], engine, _order())
+    assert result.status == "rejected"
+    assert "kill_switch_active" in result.decision.reasons
+    assert services.ledger.positions(account["id"]) == []

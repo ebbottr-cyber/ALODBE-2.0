@@ -109,6 +109,7 @@ def test_quality_api_scopes_adapter_and_reports_observed_rows(client, services, 
     assert body["status"] == "structural_checks_passed"
     assert body["quality"]["rows"] == 1
     assert body["sample_only"] and not body["execution_allowed"]
-    assert client.get("/api/data/quality", params={**params, "market_id": "nyse"}).status_code == 422
+    mismatch = client.get("/api/data/quality", params={**params, "market_id": "nyse"})
+    assert mismatch.status_code == 422
     empty = client.get("/api/data/quality", params={**params, "symbol": "MISSING"}).json()
     assert empty["status"] == "rejected" and empty["quality"]["rows"] == 0

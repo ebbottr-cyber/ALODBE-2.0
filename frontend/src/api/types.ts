@@ -112,3 +112,16 @@ export interface DataQuality {
   };
   execution_allowed: false;
 }
+
+export interface EtreStatus {
+  strategy: string;
+  status: "not_configured" | "fresh_report" | "stale" | "worker_not_running" | "unavailable_or_invalid";
+  entry_enabled_reported: boolean | null;
+  blocked_reported?: boolean;
+  central_risk_linked: false;
+  worker_identity_verified: false;
+  real_orders_allowed: false;
+  summary: { currency: "USDT"; equity: number | null; realized_pnl: number | null;
+    unrealized_pnl: number | null; funding_pnl: number | null; fees_paid: number | null;
+    open_positions: number | null } | null;
+}

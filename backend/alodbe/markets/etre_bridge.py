@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -15,10 +16,47 @@ STRATEGY = "ETRE_LEVERAGED_TREND"
 UPSTREAM_COMMIT = "64403d68fee702d32a6a938fdfa5efd4fe444e5a"
 MAX_STATUS_BYTES = 2 * 1024 * 1024
 MAX_AGE_SECONDS = 20
+MAX_CYCLE_AGE_SECONDS = 90
 
 
 def _finite(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _read_status_bytes(path: Path) -> bytes:
+    # On Windows, allow the existing worker to atomically replace its report
+    # while this independent reader holds a short-lived, read-only handle.
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        create.restype = wintypes.HANDLE
+        handle = create(str(path), 0x80000000, 7, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        except Exception:
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            kernel.CloseHandle.restype = wintypes.BOOL
+            kernel.CloseHandle(handle)
+            raise
+        with os.fdopen(fd, "rb") as stream:
+            return stream.read(MAX_STATUS_BYTES + 1)
+    with path.open("rb") as stream:
+        return stream.read(MAX_STATUS_BYTES + 1)
 
 
 def read_etre_status(path: Path | None, now: datetime) -> dict:
@@ -32,13 +70,15 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
         "worker_identity_verified": False,
         "status": "not_configured",
         "entry_enabled_reported": None,
+        "cycle_fresh": False,
+        "entry_ready_reported": False,
+        "last_cycle": None,
         "summary": None,
     }
     if path is None:
         return result
     try:
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_STATUS_BYTES + 1)
+        raw = _read_status_bytes(path)
         if len(raw) > MAX_STATUS_BYTES:
             raise ValueError("status_too_large")
         payload = json.loads(raw)
@@ -73,6 +113,12 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
             or not isinstance(row.get("blocks"), list)
         ):
             raise ValueError("unexpected_worker_identity")
+        cycle = row.get("last_cycle")
+        cycle_fresh = bool(
+            _finite(cycle) and 0 <= now.timestamp() - cycle <= MAX_CYCLE_AGE_SECONDS
+        )
+        blocks = row["blocks"]
+        entry_reported = row["entry_enabled"] and not row["killed"]
         summary = row.get("summary")
         if not isinstance(summary, dict):
             raise ValueError("summary_missing")
@@ -87,6 +133,7 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
             "fees_paid",
             "equity",
             "open_positions",
+            "unrealized_unknown_positions",
         )
         values = {key: summary.get(key) for key in fields}
         if any(value is not None and not _finite(value) for value in values.values()):
@@ -95,8 +142,11 @@ def read_etre_status(path: Path | None, now: datetime) -> dict:
             **result,
             "status": "fresh_report",
             "reported_at": stamp,
-            "entry_enabled_reported": row["entry_enabled"] and not row["killed"],
-            "blocked_reported": bool(row["blocks"]) or row["killed"],
+            "entry_enabled_reported": entry_reported,
+            "cycle_fresh": cycle_fresh,
+            "entry_ready_reported": bool(cycle_fresh and entry_reported and not blocks),
+            "last_cycle": cycle if _finite(cycle) else None,
+            "blocked_reported": bool(blocks) or row["killed"],
             "summary": {"currency": "USDT", **values},
         }
     except (OSError, ValueError, TypeError, OverflowError):

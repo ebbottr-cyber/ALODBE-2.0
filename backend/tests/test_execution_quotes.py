@@ -108,3 +108,12 @@ def test_binance_quote_rejects_second_request_without_network(clock):
     with pytest.raises(DataSourceError, match="binance_quote_rate_limited"):
         provider.quote("BTCUSDT", "buy")
     assert calls == ["BTCUSDT"]
+
+
+def test_public_ledger_requires_quote(services):
+    engine = services.markets.get("nasdaq")
+    account = services.ledger.create_account(engine, "quote", D("1000"), D("0"))
+    order = OrderRequest("AAPL", "buy", D("1"), D("100"), "unverified")
+    with pytest.raises(DataSourceError, match="execution_quote_required"):
+        services.ledger.place_order(account["id"], engine, order)
+    assert services.ledger.orders(account["id"]) == []

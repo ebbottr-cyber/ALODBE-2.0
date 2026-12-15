@@ -59,6 +59,20 @@ jobs:
           fi
           "$py" -m pip install --only-binary=pyqlib -e ".[dev,ai-qlib]"
           "$py" -m pytest tests/test_supervised.py -k qlib
+      - name: Test CPU PyTorch and PPO in isolated Python environment
+        shell: bash
+        env:
+          ALODBE_REQUIRE_TORCH_TESTS: "1"
+        run: |
+          python -m venv .torch-ci
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py=".torch-ci/Scripts/python.exe"
+          else
+            py=".torch-ci/bin/python"
+          fi
+          "$py" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.10.0"
+          "$py" -m pip install -e ".[dev,ai-torch,ai-rl]"
+          "$py" -m pytest tests/test_supervised.py -k "pytorch or rl"
 
   frontend:
     runs-on: ubuntu-latest

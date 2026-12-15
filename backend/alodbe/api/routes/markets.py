@@ -12,9 +12,16 @@ Svc = Annotated[Services, Depends(get_services)]
 @router.get("")
 def list_markets(services: Svc) -> list[dict]:
     now = services.clock.now()
-    return [e.describe(now) for e in services.markets.all()]
+    return [
+        {**e.describe(now), "execution_quote_configured": services.quotes.is_configured(e.id)}
+        for e in services.markets.all()
+    ]
 
 
 @router.get("/{market_id}")
 def get_market(market_id: str, services: Svc) -> dict:
-    return get_engine(services, market_id).describe(services.clock.now())
+    engine = get_engine(services, market_id)
+    return {
+        **engine.describe(services.clock.now()),
+        "execution_quote_configured": services.quotes.is_configured(engine.id),
+    }

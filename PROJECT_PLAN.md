@@ -227,3 +227,28 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   real returns, or live signals are claimed. Independent out-of-sample evaluation
   and real data migration are required before a strategy can be promoted.
 - Other markets, existing VPS services and live-order safeguards unchanged.
+
+
+### V2.0.005-A — LightGBM and River research training
+
+- Actual optional CPU research adapters for LightGBM (60 boosting rounds,
+  one training thread) and River (online logistic regression with scaler).
+  Initial scope: single equity instrument, daily closed bars, 261–10,000
+  input bars. Fixed parameters only, no expensive search.
+- Causal features and next-observed-close direction labels. Chronological
+  60/20/20 train/validation/test split with purged boundary rows. River updates
+  only on training observations; validation and test do not update the model.
+- Dataset digest, library version, sample counts, accuracy, balanced accuracy,
+  Brier loss, and majority baseline recorded. Baseline PASS is diagnostic only;
+  it is not performance or trading authorization.
+- One queued/running training job allowed in the local database. Previous model
+  metrics are cleared before retraining and on failure. A failed baseline
+  remains a completed research evaluation, not a failed software operation.
+- Both adapters expose TRAIN only. No serialized predictor, live online update,
+  automatic signal execution or model promotion implemented. Library presence
+  does not prove a model has been trained. Corporate-action and source-coverage
+  verification, walk-forward economics and out-of-sample promotion are pending.
+- CI tests use deterministic synthetic fixtures, explicitly not market data.
+  Optional library training tests are required after installing ML extras.
+  Actual historical-data training and VPS RAM measurements remain pending.
+- FreqAI remains removed; ETRE and BEALOD execution boundaries unchanged.

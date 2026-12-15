@@ -1,5 +1,8 @@
+from decimal import Decimal
+
 from fastapi.testclient import TestClient
 
+from alodbe.data.quotes import ExecutionQuote
 from alodbe.main import create_app
 from alodbe.services import build_services
 
@@ -50,7 +53,7 @@ def test_risk_endpoints(client):
     }
 
 
-def test_paper_flow(client):
+def test_paper_flow(client, services, clock):
     r = client.post(
         "/api/paper/accounts",
         json={"name": "demo", "market_id": "xetra", "initial_cash": "10000", "fee_bps": "5"},
@@ -65,12 +68,45 @@ def test_paper_flow(client):
         "price": "200",
         "price_source": "manual-entry",
     }
-    r = client.post(f"/api/paper/accounts/{acc['id']}/orders", json=order)
+    endpoint = f"/api/paper/accounts/{acc['id']}/orders"
+    r = client.post(endpoint, json=order)
+    assert r.status_code == 503
+    assert r.json()["detail"] == "execution_quote_source_not_configured"
+    assert client.get(endpoint).json() == []
+
+    class FixtureProvider:
+        source_id = "fixture-market"
+
+        def quote(self, symbol, side):
+            return ExecutionQuote(
+                "xetra",
+                symbol,
+                side,
+                Decimal("200"),
+                Decimal("10"),
+                clock.now(),
+                self.source_id,
+            )
+
+    services.quotes.register("xetra", FixtureProvider())
+    r = client.post(endpoint, json=order)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "expected_price_source_mismatch"
+    order["price_source"] = "fixture-market"
+    order["price"] = "199"
+    r = client.post(endpoint, json=order)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "expected_price_mismatch"
+    assert client.get(endpoint).json() == []
+    del order["price"]
+    del order["price_source"]
+    r = client.post(endpoint, json=order)
     assert r.status_code == 201 and r.json()["status"] == "filled"
     pos = client.get(f"/api/paper/accounts/{acc['id']}/positions").json()
     assert pos[0]["symbol"] == "SAP" and pos[0]["quantity"] == "2"
     orders = client.get(f"/api/paper/accounts/{acc['id']}/orders").json()
-    assert orders[0]["price_source"] == "manual-entry"
+    assert orders[0]["price_source"] == "fixture-market"
+    assert orders[0]["fill_price"] == "200"
     assert client.get("/api/paper/accounts/999").status_code == 404
     bad = client.post(
         "/api/paper/accounts", json={"name": "x", "market_id": "xetra", "initial_cash": "0"}

@@ -77,6 +77,7 @@ if ($after -cne $before) { throw 'ROLLBACK_DATABASE_DIFFERS' }
 $receipt = Get-Content -LiteralPath (Join-Path $target 'install-receipt.json') -Raw | ConvertFrom-Json
 if ($receipt.commit -cne $OldCommit) { throw 'ROLLBACK_RECEIPT_DIFFERS' }
 $verify = & $py -I -B (Join-Path $target 'scripts\windows_deploy.py') verify
+$verify | Out-Host
 if ($LASTEXITCODE -ne 0 -or (($verify -join "`n") -notmatch 'VERIFY_PASS')) { throw 'ROLLBACK_VERIFY_FAILED' }
 Write-Host 'UPDATE_ROLLBACK_PASS'
 
@@ -104,8 +105,13 @@ if ($operator.schema -ne 'alodbe.operator_config.v3' -or -not $operator.binance_
     throw 'UPDATE_OPERATOR_CONFIG_INVALID'
 }
 $verify = & $py -I -B (Join-Path $target 'scripts\windows_deploy.py') verify
+$verify | Out-Host
 if ($LASTEXITCODE -ne 0 -or (($verify -join "`n") -notmatch 'VERIFY_PASS')) { throw 'UPDATE_VERIFY_FAILED' }
 # The same release cannot be applied twice.
-& $py -I -B $newDeploy update --root $target --commit $Commit --installed-commit $Commit
-if ($LASTEXITCODE -eq 0) { throw 'REPEATED_UPDATE_NOT_REFUSED' }
+$ErrorActionPreference = 'Continue'  # the expected refusal writes to stderr
+$repeated = & $py -I -B $newDeploy update --root $target --commit $Commit --installed-commit $Commit 2>&1 | ForEach-Object { "$_" }
+$exit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$repeated | Out-Host
+if ($exit -eq 0 -or (($repeated -join "`n") -notmatch 'ALREADY_AT_THIS_RELEASE')) { throw 'REPEATED_UPDATE_NOT_REFUSED' }
 Write-Host 'WINDOWS_UPDATE_PASS'

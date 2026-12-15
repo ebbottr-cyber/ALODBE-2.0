@@ -44,7 +44,14 @@ def test_markets_endpoints(client):
 
 
 def test_risk_endpoints(client):
-    assert client.get("/api/risk").json()["kill_switch_active"] is False
+    risk = client.get("/api/risk").json()
+    assert risk["kill_switch_active"] is False
+    assert risk["external_markets"] == ["binance_futures"]
+    assert risk["external_risk_linked"] is False
+    assert risk["kill_switch_scope"] == "alodbe_internal_paper_only"
+    response = client.put("/api/risk/limits/binance_futures", json={"max_leverage": "2"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "etre_external_risk_not_linked"
     r = client.put("/api/risk/limits/bist", json={"allow_short": True})
     assert r.status_code == 422
     r = client.put("/api/risk/limits/nasdaq", json={"max_order_notional": "200"})

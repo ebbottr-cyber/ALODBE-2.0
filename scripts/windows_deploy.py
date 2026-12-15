@@ -15,6 +15,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import venv
 from pathlib import Path, PurePosixPath
@@ -190,32 +191,40 @@ def python_path(root: Path) -> Path:
     return root / ".venv" / "Scripts" / "python.exe"
 
 
-def smoke(root: Path, receipt: dict, token: str) -> None:
-    port = receipt["port"]
-    check_port(port)
-    with (root / "install-smoke.log").open("xb") as log:
-        proc = subprocess.Popen(
-            [str(python_path(root)), "-I", "-B", "-m", "alodbe"],
-            cwd=root,
-            env=runtime_env(root, receipt, token),
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+def smoke_child() -> None:
+    """Run one private test server in this child; close it gracefully."""
+    import uvicorn
+
+    from alodbe.config import get_settings
+    from alodbe.main import create_app
+
+    settings = get_settings()
+    root = SOURCE
+    if settings.data_dir.resolve() != root / "var" or settings.live_trading_requested:
+        raise RuntimeError("SMOKE_UNSAFE_SETTINGS")
+    port = settings.port
+    token = settings.access_token
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("127.0.0.1", port))
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        worker.start()
         try:
-            deadline = time.monotonic() + 90
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    raise RuntimeError("SMOKE_BACKEND_EXITED")
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and worker.is_alive():
                 try:
-                    code, _ = request(port, "/api/auth/verify", token)
-                    if code == 204:
+                    if request(port, "/api/auth/verify", token)[0] == 204:
                         break
                 except OSError:
                     pass
                 time.sleep(0.5)
             else:
                 raise RuntimeError("SMOKE_BACKEND_NOT_READY")
-            assert request(port, "/api/dashboard")[0] == 401
+            if request(port, "/api/dashboard")[0] != 401:
+                raise RuntimeError("SMOKE_AUTH_BYPASS")
             code, raw = request(port, "/api/health/ready", token)
             ready = json.loads(raw)
             if (
@@ -238,14 +247,26 @@ def smoke(root: Path, receipt: dict, token: str) -> None:
             if code != 200 or b"ALODBE" not in raw.upper():
                 raise RuntimeError("SMOKE_FRONTEND_MISSING")
         finally:
-            # Stop only the exact child process created above.
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=10)
+            server.should_exit = True
+            worker.join(20)
+            if worker.is_alive():
+                raise RuntimeError("SMOKE_BACKEND_SHUTDOWN_FAILED")
+
+
+def smoke(root: Path, receipt: dict, token: str) -> None:
+    check_port(receipt["port"])
+    with (root / "install-smoke.log").open("xb") as log:
+        subprocess.run(
+            [str(python_path(root)), "-I", "-B", str(root / "scripts" / "windows_deploy.py"),
+             "smoke-child"],
+            cwd=root,
+            env=runtime_env(root, receipt, token),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            check=True,
+            timeout=120,
+        )
+    check_port(receipt["port"])
 
 
 def install(args: argparse.Namespace) -> None:
@@ -381,9 +402,14 @@ def main() -> None:
     setup.add_argument("--etre-status-file")
     commands.add_parser("start")
     commands.add_parser("show-token")
+    commands.add_parser("smoke-child")
     args = parser.parse_args()
     if args.command == "install":
         install(args)
+        return
+    if args.command == "smoke-child":
+        require_windows()
+        smoke_child()
         return
     root, receipt, token = load_install()
     if args.command == "show-token":
@@ -391,15 +417,13 @@ def main() -> None:
         return
     check_port(receipt["port"])
     print("PAPER_ONLY_LOCAL_PANEL:", f"http://127.0.0.1:{receipt['port']}", flush=True)
-    try:
-        code = subprocess.call(
-            [str(python_path(root)), "-I", "-B", "-m", "alodbe"],
-            cwd=root,
-            env=runtime_env(root, receipt, token),
-        )
-    except KeyboardInterrupt:
-        return
-    raise SystemExit(code)
+    # Run in the installed interpreter, not in a nested venv launcher.
+    env = runtime_env(root, receipt, token)
+    os.environ.clear()
+    os.environ.update(env)
+    from alodbe.__main__ import main as run_backend
+
+    run_backend()
 
 
 if __name__ == "__main__":

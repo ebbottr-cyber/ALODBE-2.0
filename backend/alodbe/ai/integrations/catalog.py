@@ -1,38 +1,57 @@
 """Descriptors of the seven AI Academy tools.
 
-None of the adapters below is implemented in FOUNDATION V2.0.001; their status will read
-``not_installed`` or ``installed_adapter_pending`` until a real adapter lands.
+LightGBM and River implement bounded historical research training. The remaining
+adapters are pending. No integration is authorized to trade.
 """
 
 from __future__ import annotations
 
-from alodbe.ai.contracts import AIIntegration, Capability, IntegrationDescriptor
+from alodbe.ai.contracts import (
+    AIIntegration,
+    Capability,
+    IntegrationDescriptor,
+    TrainingDataset,
+    TrainingResult,
+)
+from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river
 
 C = Capability
 
 
 class LightGBMIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="lightgbm",
         name="LightGBM",
         role="Gradient boosted trees for tabular signal models",
         python_modules=("lightgbm",),
         install_hint="pip install -e .[ai-lightgbm]",
-        capabilities=(C.TRAIN, C.PREDICT),
+        capabilities=(C.TRAIN,),
         license="MIT",
+        notes=("Historical evaluation only; predictor persistence and deployment are pending.",),
     )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_lightgbm(params, dataset)
 
 
 class RiverIntegration(AIIntegration):
+    adapter_implemented = True
     descriptor = IntegrationDescriptor(
         id="river",
         name="River Online ML",
         role="Incremental / online learning on streaming candles",
         python_modules=("river",),
         install_hint="pip install -e .[ai-river]",
-        capabilities=(C.TRAIN, C.PREDICT, C.ONLINE_UPDATE),
+        capabilities=(C.TRAIN,),
         license="BSD-3-Clause",
+        notes=("Chronological historical updates only; live updates and persistence are pending.",),
     )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_river(params, dataset)
 
 
 class QlibIntegration(AIIntegration):

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from alodbe import __version__
-from alodbe.api.routes import ai, data, health, markets, office, paper, risk
+from alodbe.api.routes import ai, dashboard, data, health, markets, office, paper, risk
 from alodbe.config import Settings, get_settings
 from alodbe.core.auth import install_auth, validate_auth_settings
 from alodbe.core.safety import LiveTradingForbiddenError
@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Content-Type", "Authorization"],
     )
-    for module in (health, markets, risk, paper, ai, data, office):
+    for module in (health, markets, risk, paper, ai, data, office, dashboard):
         app.include_router(module.router)
 
     _mount_frontend(app, settings.frontend_dist)

@@ -21,8 +21,9 @@ export function RiskPanel() {
   return (
     <section>
       <div className="card">
-        <h3>Global kill switch</h3>
-        <p>{data.kill_switch_active ? "AKTİF: tüm piyasalarda yeni paper emirleri engelleniyor." : "Pasif."}</p>
+        <h3>ALODBE iç işlem kill switch</h3>
+        <p>{data.kill_switch_active ? "AKTİF: ALODBE içindeki yeni paper emirleri engelleniyor." : "Pasif."}</p>
+        <p className="hint">ETRE Binance ayrı bir worker. Bu kontrol ETRE'yi durdurmaz; merkezi risk bağlantısı bekliyor.</p>
         <button className={data.kill_switch_active ? "" : "danger"} onClick={toggle} disabled={busy}>
           {data.kill_switch_active ? "Kill switch'i kapat" : "Kill switch'i etkinleştir"}
         </button>
@@ -34,7 +35,7 @@ export function RiskPanel() {
             <tr><th>Piyasa</th><th>Emir maks.</th><th>Pozisyon maks.</th><th>Kaldıraç</th><th>Açık poz.</th><th>Günlük zarar</th><th>Short</th></tr>
           </thead>
           <tbody>
-            {Object.entries(data.limits).map(([id, l]) => (
+            {Object.entries(data.limits).filter(([id]) => !data.external_markets.includes(id)).map(([id, l]) => (
               <tr key={id}>
                 <td>{id}</td><td>{l.max_order_notional}</td><td>{l.max_position_notional}</td>
                 <td>{l.max_leverage}x</td><td>{l.max_open_positions}</td><td>{l.max_daily_loss}</td>

@@ -4,6 +4,7 @@ import { AIPanel } from "./components/AIPanel";
 import { DataCenterPanel } from "./components/DataCenterPanel";
 import { EquityResearchPanel } from "./components/EquityResearchPanel";
 import { MarketsPanel } from "./components/MarketsPanel";
+import { OfficePanel } from "./components/OfficePanel";
 import { PaperPanel } from "./components/PaperPanel";
 import { RiskPanel } from "./components/RiskPanel";
 import { SystemPanel } from "./components/SystemPanel";
@@ -16,6 +17,7 @@ const TABS = [
   { id: "data", label: "Veri Merkezi", el: <DataCenterPanel /> },
   { id: "equity", label: "Hisse Araştırma", el: <EquityResearchPanel /> },
   { id: "ai", label: "AI Academy", el: <AIPanel /> },
+  { id: "office", label: "AI Office", el: <OfficePanel /> },
 ] as const;
 
 export default function App() {

@@ -117,7 +117,8 @@ def test_paper_flow(client, services, clock):
 
 def test_ai_endpoints(client):
     integrations = client.get("/api/ai/integrations").json()
-    assert len(integrations) == 8 and all(i["status"] != "ready" for i in integrations)
+    assert len(integrations) == 7 and all(i["status"] != "ready" for i in integrations)
+    assert all(i["id"] != "freqai" for i in integrations)
     m = client.post("/api/ai/models", json={"name": "x", "integration": "pytorch"}).json()
     r = client.post(
         f"/api/ai/models/{m['id']}/train",

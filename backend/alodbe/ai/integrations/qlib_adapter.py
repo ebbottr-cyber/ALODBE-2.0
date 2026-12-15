@@ -47,9 +47,7 @@ def train_qlib(params: dict[str, Any], dataset: TrainingDataset) -> TrainingResu
     qdataset = DatasetH(handler=DataHandlerLP.from_df(frame), segments=segments)
     # Refuse any unexpected row changes or partition leakage by the data handler.
     for name, part in partitions.items():
-        actual = qdataset.prepare(
-            name, col_set=["feature", "label"], data_key=DataHandlerLP.DK_L
-        )
+        actual = qdataset.prepare(name, col_set=["feature", "label"], data_key=DataHandlerLP.DK_L)
         expected = pd.to_datetime([s.feature_time for s in part], utc=True).tz_localize(None)
         if not actual.index.get_level_values("datetime").equals(expected):
             raise ValueError("qlib_partition_identity_mismatch")

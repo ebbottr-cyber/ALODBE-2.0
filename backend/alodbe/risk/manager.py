@@ -9,6 +9,7 @@ can be reused unchanged by backtests and future engines.
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime
 from decimal import Decimal
 
@@ -27,11 +28,13 @@ class RiskManager:
         self._clock = clock
 
     # --- configuration -----------------------------------------------------
-    def kill_switch_active(self) -> bool:
-        with self._db.connection() as conn:
-            row = conn.execute(
-                "SELECT value FROM settings WHERE key=?", (KILL_SWITCH_KEY,)
-            ).fetchone()
+    def kill_switch_active(self, conn: sqlite3.Connection | None = None) -> bool:
+        if conn is None:
+            with self._db.connection() as read_conn:
+                return self.kill_switch_active(read_conn)
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key=?", (KILL_SWITCH_KEY,)
+        ).fetchone()
         return bool(row and json.loads(row["value"]))
 
     def set_kill_switch(self, active: bool) -> None:
@@ -43,11 +46,15 @@ class RiskManager:
                 (KILL_SWITCH_KEY, json.dumps(active), utc_iso(self._clock.now())),
             )
 
-    def get_limits(self, market_id: str) -> RiskLimits:
-        with self._db.connection() as conn:
-            row = conn.execute(
-                "SELECT payload FROM risk_limits WHERE market_id=?", (market_id,)
-            ).fetchone()
+    def get_limits(
+        self, market_id: str, conn: sqlite3.Connection | None = None
+    ) -> RiskLimits:
+        if conn is None:
+            with self._db.connection() as read_conn:
+                return self.get_limits(market_id, read_conn)
+        row = conn.execute(
+            "SELECT payload FROM risk_limits WHERE market_id=?", (market_id,)
+        ).fetchone()
         return RiskLimits.model_validate_json(row["payload"]) if row else RiskLimits()
 
     def set_limits(self, engine: MarketEngine, limits: RiskLimits) -> RiskLimits:
@@ -103,7 +110,8 @@ class RiskManager:
             reasons.append("short_selling_not_allowed")
 
         new_position_notional = abs(new_qty) * order.price
-        increases_risk = abs(new_qty) > abs(current_qty)
+        # Crossing zero opens a new exposure, even if absolute size decreases.
+        increases_risk = current_qty * new_qty < 0 or abs(new_qty) > abs(current_qty)
         if increases_risk and new_position_notional > limits.max_position_notional:
             reasons.append("max_position_notional_exceeded")
 

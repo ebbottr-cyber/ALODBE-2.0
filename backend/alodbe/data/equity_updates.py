@@ -65,9 +65,7 @@ class ImportResult:
     quality: QualityReport
 
 
-def read_update_csv(
-    path: Path, series: EquitySeries
-) -> tuple[list[Candle], str]:
+def read_update_csv(path: Path, series: EquitySeries) -> tuple[list[Candle], str]:
     with path.open("rb") as fh:
         raw = fh.read(MAX_IMPORT_BYTES + 1)
     if len(raw) > MAX_IMPORT_BYTES:
@@ -87,9 +85,7 @@ def read_update_csv(
             values = [Decimal(row[key]) for key in BAR_FIELDS]
             if not all(v.is_finite() for v in values) or min(values[:4]) <= 0:
                 raise ValueError("invalid_price_or_volume")
-            candles.append(
-                Candle(series.instrument_id, series.timeframe, stamp, *values)
-            )
+            candles.append(Candle(series.instrument_id, series.timeframe, stamp, *values))
     except (csv.Error, UnicodeError, InvalidOperation, ValueError, TypeError) as exc:
         raise DataSourceError("equity_import_invalid_csv") from exc
     return candles, hashlib.sha256(raw).hexdigest()

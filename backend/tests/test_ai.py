@@ -13,12 +13,14 @@ from alodbe.ai.contracts import (
 from alodbe.ai.registry import IntegrationRegistry
 from alodbe.services import build_services
 
-EXPECTED = {"freqai", "lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
+EXPECTED = {"lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
 
 
-def test_catalog_contains_all_eight_and_none_claims_ready(services):
+def test_catalog_contains_all_seven_and_none_claims_ready(services):
     items = services.integrations.all()
     assert {i.descriptor.id for i in items} == EXPECTED
+    with pytest.raises(KeyError):
+        services.integrations.get("freqai")
     for i in items:
         assert i.adapter_implemented is False
         assert i.status() is not IntegrationStatus.READY

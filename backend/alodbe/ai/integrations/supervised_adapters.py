@@ -1,4 +1,4 @@
-"""Optional CPU-only research adapters. Research snapshots only; no runtime prediction or execution hooks."""
+"""CPU research adapters with snapshots; no runtime prediction or execution hooks."""
 
 from __future__ import annotations
 

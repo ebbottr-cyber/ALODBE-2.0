@@ -74,7 +74,7 @@ class IntegrationUnavailableError(RuntimeError):
 
 class AIIntegration(ABC):
     descriptor: IntegrationDescriptor
-    #: Set to True only in a subclass that really implements train/predict for the tool.
+    #: Set to True only in a subclass that really implements a declared operation for the tool.
     adapter_implemented: bool = False
 
     def package_installed(self) -> bool:
@@ -109,7 +109,9 @@ class AIIntegration(ABC):
         )
 
     def backtest(self, plan: dict[str, Any]) -> dict[str, Any]:
-        raise IntegrationUnavailableError(f"{self.descriptor.name}: backtest adapter not implemented")
+        raise IntegrationUnavailableError(
+            f"{self.descriptor.name}: backtest adapter not implemented"
+        )
 
     def describe(self) -> dict[str, Any]:
         d = self.descriptor

@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
-const SUPERVISED = ["lightgbm", "river"];
+const SUPERVISED = ["lightgbm", "river", "qlib"];
 
 function pct(value: number) {
   return new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(value * 100);
@@ -44,6 +44,7 @@ function JobResult({ job }: { job: AcademyJob }) {
           <dt>Test çoğunluk referansı</dt><dd>%{pct(metrics.test.majority_accuracy)}</dd>
           <dt>Dengeli doğruluk</dt><dd>%{pct(metrics.test.balanced_accuracy)}</dd>
           <dt>Brier kaybı</dt><dd>{metrics.test.brier_loss.toFixed(4)}</dd>
+          {metrics.algorithm === "qlib" && <><dt>Skor türü</dt><dd>0–1 aralığına sınırlanmış doğrusal skor; kalibre olasılık değil</dd></>}
           <dt>Referans karşılaştırması</dt><dd>{metrics.baseline_gate ?? "—"}</dd>
         </dl>
       )}
@@ -130,7 +131,7 @@ export function AcademyTrainingPanel({ integrations }: { integrations: AIIntegra
       {[models.error, jobs.error, sources.error].filter(Boolean).map((message, i) => <p key={i} className="error">{message}</p>)}
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {!available.length ? <p>Kurulu ve eğitim adaptörü hazır LightGBM/River bulunmuyor.</p> : (
+      {!available.length ? <p>Kurulu ve eğitim adaptörü hazır LightGBM/River/Qlib bulunmuyor.</p> : (
         <>
           <form className="card form" onSubmit={register}>
             <h3>Yeni model sürümü</h3>

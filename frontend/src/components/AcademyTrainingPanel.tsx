@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
-const SUPERVISED = ["lightgbm", "river", "qlib"];
+const TRAINING_ALGORITHMS = ["lightgbm", "river", "qlib", "pytorch", "rl"];
 
 function pct(value: number) {
   return new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(value * 100);
@@ -48,6 +48,20 @@ function JobResult({ job }: { job: AcademyJob }) {
           <dt>Referans karşılaştırması</dt><dd>{metrics.baseline_gate ?? "—"}</dd>
         </dl>
       )}
+      {metrics?.portfolio_test && metrics.portfolio_validation && (
+        <dl>
+          <dt>Eğitim adımı</dt><dd>{metrics.training_steps}</dd>
+          <dt>Doğrulama simülasyon getirisi</dt><dd>%{metrics.portfolio_validation.return_pct.toFixed(2)}</dd>
+          <dt>Test simülasyon getirisi</dt><dd>%{metrics.portfolio_test.return_pct.toFixed(2)}</dd>
+          <dt>Test long referansı</dt><dd>%{metrics.portfolio_test.long_reference_return_pct.toFixed(2)}</dd>
+          <dt>Test nakit referansı</dt><dd>%0</dd>
+          <dt>Test azami düşüş</dt><dd>%{metrics.portfolio_test.max_drawdown_pct.toFixed(2)}</dd>
+          <dt>Simülasyon işlem sayısı</dt><dd>{metrics.portfolio_test.trades}</dd>
+          <dt>Referans karşılaştırması</dt><dd>{metrics.baseline_gate}</dd>
+          <dt>Maliyet varsayımı</dt><dd>10 bp komisyon, 20 bp kayma</dd>
+          <dt>Modelleme</dt><dd>Tam sermaye, kesirli long/nakit; kapanış değerlemesi</dd>
+        </dl>
+      )}
       {metrics?.artifact_persisted && (
         <>
           <button type="button" disabled={busy} onClick={verify}>Model kaydını doğrula</button>
@@ -64,7 +78,7 @@ export function AcademyTrainingPanel({ integrations }: { integrations: AIIntegra
   const models = useApi(api.models, 10000);
   const jobs = useApi(api.trainingJobs, 5000);
   const sources = useApi(api.dataSources, 60000);
-  const available = integrations.filter((i) => SUPERVISED.includes(i.id) && i.status === "ready" && i.capabilities.includes("train"));
+  const available = integrations.filter((i) => TRAINING_ALGORITHMS.includes(i.id) && i.status === "ready" && i.capabilities.includes("train"));
   const [name, setName] = useState("");
   const [market, setMarket] = useState("bist");
   const [algorithm, setAlgorithm] = useState("");
@@ -131,7 +145,7 @@ export function AcademyTrainingPanel({ integrations }: { integrations: AIIntegra
       {[models.error, jobs.error, sources.error].filter(Boolean).map((message, i) => <p key={i} className="error">{message}</p>)}
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {!available.length ? <p>Kurulu ve eğitim adaptörü hazır LightGBM/River/Qlib bulunmuyor.</p> : (
+      {!available.length ? <p>Kurulu ve eğitim adaptörü hazır eğitim kütüphanesi bulunmuyor.</p> : (
         <>
           <form className="card form" onSubmit={register}>
             <h3>Yeni model sürümü</h3>

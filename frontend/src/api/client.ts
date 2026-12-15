@@ -1,4 +1,4 @@
-import type { AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -69,6 +69,13 @@ export const api = {
   createAccount: (b: { name: string; market_id: string; initial_cash: string; fee_bps: string }) =>
     request<PaperAccount>("/api/paper/accounts", { method: "POST", body: JSON.stringify(b) }),
   integrations: () => request<AIIntegration[]>("/api/ai/integrations"),
+  models: () => request<AcademyModel[]>("/api/ai/models"),
+  trainingJobs: () => request<AcademyJob[]>("/api/ai/jobs"),
+  registerModel: (b: { name: string; integration: string; market_id: string }) =>
+    request<AcademyModel>("/api/ai/models", { method: "POST", body: JSON.stringify({ ...b, params: {} }) }),
+  trainModel: (id: number, b: { adapter_id: string; symbol: string; timeframe: "1d" }) =>
+    request<AcademyJob>(`/api/ai/models/${id}/train`, { method: "POST", body: JSON.stringify(b) }),
+  researchArtifact: (id: number) => request<ResearchArtifact>(`/api/ai/jobs/${id}/artifact`),
   dataSources: () => request<DataSourceStatus[]>("/api/data/sources"),
   equityResearch: (market: string, params: Record<string, string>) =>
     request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),

@@ -366,3 +366,30 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - API references: https://vectorbt.dev/api/portfolio/base/,
   https://pypi.org/project/vectorbt/0.28.1/,
   https://pypi.org/project/nautilus-trader/1.221.0/.
+
+
+### V2.0.009-A — existing office read-only coordination boundary
+
+- Do not create or modify an AI Office, launch another LLM, change a scheduled
+  task, or guess agent routes. Existing Minimal AI Office source branch could
+  not be retrieved (404); live endpoint identity and agent/auth contracts
+  remain unverified.
+- Opt-in fixed-loopback HTTPS GET /api/health with explicitly configured port
+  and trusted CA file; require certificate validation for 127.0.0.1. No
+  redirects, cookies, credentials, unverified TLS or external network target.
+  Bounded response, three-second socket timeout, cached checks at most every
+  15 seconds, stale after 30 seconds. Match the previously documented health
+  shape only; health_reachable is NOT verified agent connectivity.
+- Authenticated GET /api/office/status for operator; separate optional
+  ALODBE_OFFICE_READ_TOKEN grants GET /api/office/snapshot only, not operator
+  authentication, risk changes, training, paper orders or any other API.
+- Snapshot reports six market states, internal account counts, internal risk
+  limits, and Academy job/integration statuses. Binance ETRE risk is explicitly
+  external; no account names, balances, holdings, secrets or personal tasks.
+  Snapshot read by office is not yet verified; no automatic decisions.
+- UI exposes health report and snapshot in AI Office tab on existing port.
+  Default remains not_connected. Agent-level status, task coordination and
+  proposal exchange require source verification and separate runtime tests.
+- Tests use controlled fixture health responses; real office TLS and the
+  existing runtime are not exercised. No new LLM or VPS service changes.
+- V2.0.008 follow-up: pin Plotly 5.24.1 for VectorBT 0.28.1 import compatibility.

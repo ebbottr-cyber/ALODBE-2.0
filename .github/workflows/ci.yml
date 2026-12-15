@@ -39,6 +39,12 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest
+      - name: Install optional ML research libraries
+        run: python -m pip install --only-binary=:all: -e ".[ai-lightgbm,ai-river]"
+      - name: Test actual LightGBM and River training
+        env:
+          ALODBE_REQUIRE_ML_TESTS: "1"
+        run: python -m pytest tests/test_supervised.py
 
   frontend:
     runs-on: ubuntu-latest

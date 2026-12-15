@@ -63,9 +63,7 @@ class QuoteRegistry:
             raise ValueError("quote provider already registered")
         self._providers[market_id] = provider
 
-    def resolve(
-        self, market_id: str, symbol: str, side: str, quantity: Decimal
-    ) -> ExecutionQuote:
+    def resolve(self, market_id: str, symbol: str, side: str, quantity: Decimal) -> ExecutionQuote:
         provider = self._providers.get(market_id)
         if provider is None:
             raise DataSourceError("execution_quote_source_not_configured")

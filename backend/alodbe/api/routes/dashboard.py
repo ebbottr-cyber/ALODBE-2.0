@@ -174,6 +174,6 @@ def overview(services: Svc) -> dict:
             "jobs": {k: jobs.get(k, 0) for k in ("queued", "running", "succeeded", "failed")},
             "model_execution_authorized": False,
         },
-        "office": services.office.status(refresh=True),
+        "office": services.office.status(refresh=True, wait=False),
         "news": read_news(services.settings.data_dir / "news-snapshot.json", now),
     }

@@ -11,6 +11,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from alodbe.data.base import (
     DataSourceError,
     Timeframe,
 )
+from alodbe.data.history_catalog import V131Catalog
 
 V131_MARKETS = {
     "binance_futures": ("BINANCE_FUTURES", "USDM"),
@@ -50,6 +52,7 @@ REQUIRED_COLUMNS = {
     "fetched_utc",
 }
 MAX_HISTORY_ROWS = 100_000
+FALLBACK_HEALTH_TTL = 300.0
 ARCHIVE_FILENAME = "v131.sqlite3"
 
 
@@ -284,8 +287,10 @@ def _content_report(conn: sqlite3.Connection) -> dict:
 
 
 class V131ArchiveAdapter(DataSourceAdapter):
-    def __init__(self, path: Path, market_id: str) -> None:
+    def __init__(self, path: Path, market_id: str, catalog: V131Catalog | None = None) -> None:
         self._path = Path(path)
+        self._catalog = catalog
+        self._fallback_health: tuple | None = None
         self._market, self._venue = V131_MARKETS[market_id]
         self.info = AdapterInfo(
             id=f"v131_{market_id}",
@@ -299,6 +304,17 @@ class V131ArchiveAdapter(DataSourceAdapter):
     def health(self) -> AdapterHealth:
         if not self._path.is_file():
             return AdapterHealth(AdapterState.NOT_CONFIGURED, "v131_snapshot_missing")
+        indexed = self._catalog.has_rows(self._market, self._venue) if self._catalog else None
+        if indexed is not None:
+            if not indexed:
+                return AdapterHealth(AdapterState.NOT_CONFIGURED, "v131_market_has_no_rows")
+            return AdapterHealth(AdapterState.READY, "historical_snapshot_only")
+        # Until the catalog is ready the scan result is reused for a while, so a
+        # dashboard poll does not rescan millions of rows every few seconds.
+        identity = self._path.stat().st_mtime_ns, self._path.stat().st_size
+        cached = self._fallback_health
+        if cached and cached[0] == identity and time.monotonic() - cached[1] < FALLBACK_HEALTH_TTL:
+            return cached[2]
         try:
             with open_read_only(self._path) as conn:
                 verify_schema(conn)
@@ -309,12 +325,18 @@ class V131ArchiveAdapter(DataSourceAdapter):
         except DataSourceError as exc:
             return AdapterHealth(AdapterState.ERROR, str(exc))
         if row is None:
-            return AdapterHealth(AdapterState.NOT_CONFIGURED, "v131_market_has_no_rows")
-        return AdapterHealth(AdapterState.READY, "historical_snapshot_only")
+            result = AdapterHealth(AdapterState.NOT_CONFIGURED, "v131_market_has_no_rows")
+        else:
+            result = AdapterHealth(AdapterState.READY, "historical_snapshot_only")
+        self._fallback_health = (identity, time.monotonic(), result)
+        return result
 
     def list_symbols(self) -> list[str]:
         if not self._path.is_file():
             return []
+        indexed = self._catalog.symbols(self._market, self._venue) if self._catalog else None
+        if indexed is not None:
+            return indexed
         with open_read_only(self._path) as conn:
             verify_schema(conn)
             return [
@@ -359,7 +381,10 @@ class V131ArchiveAdapter(DataSourceAdapter):
         seen: set[int] = set()
         with open_read_only(self._path) as conn:
             verify_schema(conn)
-            for row in conn.execute(query, params):
+            rows = self._indexed_rows(conn, clauses, params, symbol, timeframe, start, end, limit)
+            if rows is None:
+                rows = conn.execute(query, params)
+            for row in rows:
                 try:
                     stamp = row["opened_utc"]
                     if not isinstance(stamp, int) or not 0 < stamp < 10_000_000_000:
@@ -380,3 +405,34 @@ class V131ArchiveAdapter(DataSourceAdapter):
         if len(candles) > MAX_HISTORY_ROWS:
             raise DataSourceError("v131_history_limit_required")
         return list(reversed(candles))
+
+    def _indexed_rows(self, conn, clauses, params, symbol, timeframe, start, end, limit):
+        """Read only the catalogued rowid runs of this series, newest run first."""
+        if self._catalog is None:
+            return None
+        runs = self._catalog.runs(self._market, self._venue, symbol, timeframe.value)
+        if runs is None:
+            return None
+        cap = params[-1]
+        lo = start.timestamp() if start is not None else None
+        hi = end.timestamp() if end is not None else None
+        sql = (
+            "SELECT opened_utc,open,high,low,close,volume FROM bars "
+            "WHERE rowid BETWEEN ? AND ? AND " + " AND ".join(clauses)
+        )
+        collected: list[sqlite3.Row] = []
+        for first_rowid, last_rowid, first_opened, last_opened in sorted(
+            runs, key=lambda r: r[3] if r[3] is not None else 0, reverse=True
+        ):
+            if first_opened is not None and last_opened is not None:
+                if (hi is not None and first_opened > hi) or (lo is not None and last_opened < lo):
+                    continue
+            if len(collected) >= cap and last_opened is not None:
+                kth = sorted((r["opened_utc"] for r in collected), reverse=True)[cap - 1]
+                if isinstance(kth, int) and last_opened < kth:
+                    break
+            collected.extend(conn.execute(sql, (first_rowid, last_rowid, *params[:-1])))
+        collected.sort(
+            key=lambda r: r["opened_utc"] if isinstance(r["opened_utc"], int) else -1, reverse=True
+        )
+        return collected[:cap]

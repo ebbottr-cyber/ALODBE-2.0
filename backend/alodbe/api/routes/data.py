@@ -153,3 +153,17 @@ def data_quality(
         "quality": asdict(report),
         "execution_allowed": False,
     }
+
+
+@router.get("/history")
+def history_catalog(services: Svc) -> dict:
+    """Per-market coverage of the read-only V131 snapshot, from the derived catalog."""
+    catalog = services.history_catalog
+    if catalog is None:
+        return {"catalog": None, "markets": None, "execution_price_source": False}
+    return {
+        "catalog": catalog.status(),
+        "markets": catalog.market_summary(),
+        # Historical bars feed research, backtests and indicator warmup only.
+        "execution_price_source": False,
+    }

@@ -48,7 +48,7 @@ class DecisionProposal:
 class DecisionSupportBridge(Protocol):
     def state(self) -> OfficeConnectionState: ...
 
-    def status(self, *, refresh: bool = False) -> dict[str, Any]: ...
+    def status(self, *, refresh: bool = False, wait: bool = True) -> dict[str, Any]: ...
 
     def publish_snapshot(self, snapshot: dict[str, Any]) -> None: ...
 
@@ -61,7 +61,7 @@ class UnconnectedOfficeBridge:
     def state(self) -> OfficeConnectionState:
         return OfficeConnectionState.NOT_CONNECTED
 
-    def status(self, *, refresh: bool = False) -> dict[str, Any]:
+    def status(self, *, refresh: bool = False, wait: bool = True) -> dict[str, Any]:
         return _report("NOT_CONFIGURED", configured=False)
 
     def publish_snapshot(self, snapshot: dict[str, Any]) -> None:
@@ -133,11 +133,17 @@ class LocalOfficeHealthBridge(UnconnectedOfficeBridge):
         self._lock = threading.Lock()
         self._last: float | None = None
         self._cached = _report("NOT_PROBED", configured=True)
+        self._probing = False
 
     def state(self) -> OfficeConnectionState:
         return OfficeConnectionState(self.status()["state"])
 
-    def status(self, *, refresh: bool = False) -> dict[str, Any]:
+    def status(self, *, refresh: bool = False, wait: bool = True) -> dict[str, Any]:
+        """``wait=False`` (dashboard): a due probe runs in the background and the
+        cached report is returned at once, so a slow office never delays the panel."""
+        if refresh and not wait:
+            self._refresh_in_background()
+            refresh = False
         with self._lock:
             now = self._monotonic()
             if refresh and (self._last is None or now - self._last >= PROBE_INTERVAL_SECONDS):
@@ -151,6 +157,25 @@ class LocalOfficeHealthBridge(UnconnectedOfficeBridge):
                 **self._cached,
                 "health": dict(self._cached["health"]) if self._cached["health"] else None,
             }
+
+    def _refresh_in_background(self) -> None:
+        with self._lock:
+            due = self._last is None or self._monotonic() - self._last >= PROBE_INTERVAL_SECONDS
+            if not due or self._probing:
+                return
+            self._probing = True
+
+        def run() -> None:
+            try:
+                report = self._probe()
+                with self._lock:
+                    self._cached = report
+                    self._last = self._monotonic()
+            finally:
+                with self._lock:
+                    self._probing = False
+
+        threading.Thread(target=run, name="office-health-probe", daemon=True).start()
 
     def _probe(self) -> dict[str, Any]:
         base = _report("HEALTH_UNAVAILABLE", configured=True, checked_at=utc_iso(self._clock.now()))

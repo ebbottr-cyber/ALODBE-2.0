@@ -17,6 +17,7 @@ from alodbe.core.resources import ResearchGate
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
+from alodbe.data.history_catalog import CATALOG_FILENAME, V131Catalog
 from alodbe.data.jupiter_quotes import JupiterSizedQuotes
 from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
@@ -53,6 +54,7 @@ class Services:
     research_gate: ResearchGate
     office: DecisionSupportBridge
     auto: AutoPaperSupervisor
+    history_catalog: V131Catalog | None = None
     instance_lock: InstanceLock | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
@@ -113,8 +115,11 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
             )
         )
     archive = settings.data_dir / "history" / ARCHIVE_FILENAME
+    # Derived, ALODBE-owned index of the read-only snapshot; built in the background.
+    history_catalog = V131Catalog(archive, settings.data_dir / "cache" / CATALOG_FILENAME)
+    history_catalog.ensure(background=True)
     for market_id in MARKET_IDS:
-        data_sources.register(V131ArchiveAdapter(archive, market_id))
+        data_sources.register(V131ArchiveAdapter(archive, market_id, history_catalog))
     for market_id in EQUITY_MARKETS:
         data_sources.register(EquityUpdatesAdapter(db, market_id))
     markets = MarketRegistry(data_sources)
@@ -175,5 +180,6 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         research_gate=gate,
         office=office,
         auto=auto,
+        history_catalog=history_catalog,
         instance_lock=instance_lock,
     )

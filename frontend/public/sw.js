@@ -1,6 +1,6 @@
 // ALODBE 2.0 service worker: caches the app shell only.
 // API responses (/api/*) are NEVER cached: trading data must always be live or absent.
-const CACHE = "alodbe-shell-v2.0.2";
+const CACHE = "alodbe-shell-v2.0.10";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon.svg"];
 
 self.addEventListener("install", (event) => {

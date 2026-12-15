@@ -131,3 +131,30 @@ export interface EtreStatus {
     unrealized_pnl: number | null; funding_pnl: number | null; fees_paid: number | null;
     open_positions: number | null } | null;
 }
+
+export interface BealodShadowStatus {
+  strategy: string;
+  mode: "observation_only";
+  auto_scan_requested: boolean;
+  worker_running: boolean;
+  source_configured: boolean;
+  max_open_positions: number;
+  reference_entry_budget_usd: string;
+  execution_enabled: false;
+  real_orders_allowed: false;
+  market_timestamp_verified: false;
+  watches: {
+    mint: string;
+    pair_address: string;
+    quote_mint: string;
+    attempt: { attempted_utc: string; status: string } | null;
+    decision: {
+      state: "LONG_BIAS" | "FLAT_BIAS" | "HOLD";
+      reason: string;
+      observations: number;
+      signal_at: string | null;
+      observed_at: string | null;
+      executable: false;
+    };
+  }[];
+}

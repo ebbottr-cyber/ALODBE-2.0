@@ -89,3 +89,15 @@ def test_runtime_registers_archive_without_enabling_quotes(source, services):
             svc.quotes.resolve("bist", "ABC", "buy", Decimal("1"))
     finally:
         svc.close()
+
+
+def test_csv_data_is_not_shared_across_markets(services):
+    root = services.settings.data_dir / "csv" / "nasdaq"
+    root.mkdir(parents=True)
+    (root / "ABC_1d.csv").write_text(
+        "open_time,open,high,low,close,volume\n2026-01-01T00:00:00Z,1,1,1,1,1\n"
+    )
+    assert services.data_sources.get("csv_nasdaq").health().state is AdapterState.READY
+    assert services.data_sources.get("csv_nyse").health().state is AdapterState.NOT_CONFIGURED
+    assert services.markets.get("nasdaq").state().value == "ready"
+    assert services.markets.get("nyse").state().value == "no_data_source"

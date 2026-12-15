@@ -147,9 +147,8 @@ def train_rl(params: dict[str, Any], dataset: TrainingDataset) -> TrainingResult
                         env, lambda obs: int(agent.predict(obs, deterministic=True)[0].item())
                     )
                     result["cash_reference_return_pct"] = 0.0
-                    result["long_reference_return_pct"] = evaluate_policy(env, lambda _: 1)[
-                        "return_pct"
-                    ]
+                    long_reference = evaluate_policy(env, lambda _: 1)
+                    result["long_reference_return_pct"] = long_reference["return_pct"]
                     return result
                 finally:
                     env.close()
@@ -197,6 +196,7 @@ def train_rl(params: dict[str, Any], dataset: TrainingDataset) -> TrainingResult
         "means": means,
         "scales": scales,
         "net_arch": [16, 16],
+        "observation_clip": 10.0,
         "state": state,
     }
     return TrainingResult(metrics, research_artifact=artifact)

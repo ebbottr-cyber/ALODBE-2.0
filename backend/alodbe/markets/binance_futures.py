@@ -18,6 +18,7 @@ class BinanceFuturesEngine(MarketEngine):
         allow_fractional=True,
         notes=(
             "Paper only. No order is ever sent to Binance.",
+            "Selected strategy: ETRE_LEVERAGED_TREND (external worker integration pending).",
             "Per-symbol filters (tick/lot size) will come from the free public "
             "exchangeInfo endpoint in a later phase.",
         ),

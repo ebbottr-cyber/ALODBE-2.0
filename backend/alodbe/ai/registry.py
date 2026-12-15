@@ -19,7 +19,7 @@ from alodbe.ai.contracts import (
     TrainingResult,
 )
 from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
-from alodbe.ai.supervised import EQUITIES, MAX_BARS, SUPERVISED_ALGORITHMS
+from alodbe.ai.supervised import DAILY_RESEARCH_ALGORITHMS, EQUITIES, MAX_BARS
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import Timeframe
@@ -181,7 +181,7 @@ class TrainingService:
         adapter = self._data.get(dataset["adapter_id"])  # KeyError if unknown
         if model["market_id"] and model["market_id"] not in adapter.info.markets:
             raise ValueError("dataset_market_mismatch")
-        if model["integration"] in SUPERVISED_ALGORITHMS:
+        if model["integration"] in DAILY_RESEARCH_ALGORITHMS:
             if model["market_id"] not in EQUITIES or dataset["timeframe"] != "1d":
                 raise ValueError("equity_daily_training_only")
             if adapter.info.requires_network:
@@ -223,7 +223,7 @@ class TrainingService:
             adapter = self._data.get(spec["adapter_id"])
             start = datetime.fromisoformat(spec["start"]) if spec.get("start") else None
             end = datetime.fromisoformat(spec["end"]) if spec.get("end") else None
-            if model["integration"] in SUPERVISED_ALGORITHMS:
+            if model["integration"] in DAILY_RESEARCH_ALGORITHMS:
                 candles = adapter.fetch_candles(
                     spec["symbol"], Timeframe(spec["timeframe"]), start, end, limit=MAX_BARS + 1
                 )
@@ -279,6 +279,8 @@ class TrainingService:
                 "lightgbm_native_text_v1",
                 "river_logistic_snapshot_v1",
                 "qlib_ridge_snapshot_v1",
+                "pytorch_mlp_snapshot_v1",
+                "ppo_policy_snapshot_v1",
             ):
                 raise ValueError("unsupported_research_artifact_format")
             payload = json.dumps(artifact, sort_keys=True, separators=(",", ":"), allow_nan=False)

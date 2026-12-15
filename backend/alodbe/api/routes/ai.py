@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from alodbe.ai.contracts import IntegrationUnavailableError
 from alodbe.api.deps import get_services
+from alodbe.core.resources import ResearchBlocked
 from alodbe.services import Services
 
 router = APIRouter(prefix="/api/ai", tags=["ai-academy"])
@@ -52,7 +53,7 @@ def register_model(body: RegisterModelBody, services: Svc) -> dict:
 def train(model_id: int, body: TrainBody, services: Svc) -> dict:
     try:
         return services.training.submit(model_id, body.model_dump())
-    except IntegrationUnavailableError as exc:
+    except (IntegrationUnavailableError, ResearchBlocked) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
@@ -63,3 +64,56 @@ def train(model_id: int, body: TrainBody, services: Svc) -> dict:
 @router.get("/jobs")
 def jobs(services: Svc, model_id: int | None = None) -> list[dict]:
     return services.training.list_jobs(model_id)
+
+
+@router.get("/jobs/{job_id}/artifact")
+def artifact_metadata(job_id: int, services: Svc) -> dict:
+    try:
+        return services.training.artifact_metadata(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+
+
+class PromoteBody(BaseModel):
+    confirmation: str = Field(min_length=1, max_length=200)
+    note: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/models/{model_id}/promotion-gate")
+def promotion_gate(model_id: int, services: Svc) -> dict:
+    try:
+        gate = services.promotions.gate(model_id)
+        model = services.models.get(model_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    return {**gate, "required_confirmation": services.promotions.promotion_phrase(model)}
+
+
+@router.post("/models/{model_id}/promote")
+def promote(model_id: int, body: PromoteBody, services: Svc) -> dict:
+    try:
+        return services.promotions.promote(model_id, body.confirmation, body.note)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/markets/{market_id}/rollback")
+def rollback(market_id: str, body: PromoteBody, services: Svc) -> dict:
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    try:
+        champion = services.promotions.rollback(market_id, body.confirmation, body.note)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"market_id": market_id, "champion": champion, "execution_authorized": False}
+
+
+@router.get("/promotions")
+def promotions(services: Svc, market_id: str | None = None) -> list[dict]:
+    return services.promotions.history(market_id)

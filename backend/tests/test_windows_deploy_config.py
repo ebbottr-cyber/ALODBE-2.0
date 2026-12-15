@@ -1,0 +1,222 @@
+"""Platform-independent parts of the Windows installer (Windows-only parts run in CI)."""
+
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from alodbe.config import REPO_ROOT
+
+SCRIPT = REPO_ROOT / "scripts" / "windows_deploy.py"
+LOCK = REPO_ROOT / "backend" / "requirements" / "windows-py312-full.lock"
+MINT = "So11111111111111111111111111111111111111112"
+POOL = "58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2"
+USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+WATCH = f"{MINT}:{POOL}:{USDC}"
+TOKEN = "a" * 48
+OFFICE = "b" * 48
+
+
+@pytest.fixture(scope="module")
+def deploy():
+    spec = importlib.util.spec_from_file_location("windows_deploy_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _receipt():
+    return {"port": 8710, "etre_status_file": None}
+
+
+def test_default_operator_config_keeps_every_source_off(deploy, tmp_path):
+    config = deploy.operator_config(app_port=8710)
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, config)
+    assert env["ALODBE_BINANCE_OBSERVATIONS_APPROVED"] == "false"
+    assert env["ALODBE_SOLANA_OBSERVATIONS_APPROVED"] == "false"
+    assert env["ALODBE_BEALOD_AUTO_SCAN"] == "false"
+    assert env["ALODBE_LIVE_TRADING"] == "false"
+    assert "ALODBE_OFFICE_HEALTH_PORT" not in env
+    assert "ALODBE_OFFICE_READ_TOKEN" not in env
+    assert config["real_orders_allowed"] is False
+
+
+def test_install_smoke_environment_ignores_operator_choices(deploy, tmp_path):
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, None)
+    assert env["ALODBE_SOLANA_OBSERVATIONS_APPROVED"] == "false"
+    assert "ALODBE_BEALOD_WATCHLIST" not in env
+
+
+def test_operator_approved_sources_and_office_reach_the_backend(deploy, tmp_path, monkeypatch):
+    ca = tmp_path / "office-ca.pem"
+    ca.write_text("fixture certificate placeholder", encoding="ascii")
+    monkeypatch.setenv("ALODBE_LIVE_TRADING", "true")  # inherited values never pass through
+    config = deploy.operator_config(
+        app_port=8710,
+        binance_observations=True,
+        solana_observations=True,
+        bealod_auto_scan=True,
+        bealod_watchlist=WATCH,
+        office_health_port=8443,
+        office_ca_file=str(ca),
+        office_read_token=True,
+    )
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, config, OFFICE)
+    assert env["ALODBE_BINANCE_OBSERVATIONS_APPROVED"] == "true"
+    assert env["ALODBE_SOLANA_OBSERVATIONS_APPROVED"] == "true"
+    assert env["ALODBE_BEALOD_AUTO_SCAN"] == "true"
+    assert env["ALODBE_BEALOD_WATCHLIST"] == WATCH
+    assert env["ALODBE_OFFICE_HEALTH_PORT"] == "8443"
+    assert Path(env["ALODBE_OFFICE_CA_FILE"]) == ca.resolve()
+    assert env["ALODBE_OFFICE_READ_TOKEN"] == OFFICE
+    assert env["ALODBE_LIVE_TRADING"] == "false"
+    # The stored file holds no secret value, only that one is configured.
+    assert OFFICE not in json.dumps(config)
+    assert deploy.validate_operator(json.loads(json.dumps(config)), 8710) == config
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"bealod_auto_scan": True}, "BEALOD_AUTO_SCAN_REQUIRES"),
+        (
+            {"bealod_auto_scan": True, "solana_observations": True},
+            "BEALOD_AUTO_SCAN_REQUIRES",
+        ),
+        ({"bealod_watchlist": WATCH}, "BEALOD_WATCHLIST_REQUIRES_SOLANA"),
+        ({"solana_observations": True, "bealod_watchlist": "not-a-mint"}, "WATCHLIST_INVALID"),
+        ({"solana_observations": True, "bealod_watchlist": MINT}, "WATCHLIST_INVALID"),
+        ({"solana_observations": True, "bealod_watchlist": f"{WATCH},{WATCH}"}, "INVALID"),
+        ({"bealod_size_quotes": True}, "SIZE_QUOTES_REQUIRE_SOLANA"),
+        ({"quote_feed_markets": "bist,binance"}, "QUOTE_FEED_MARKET_INVALID"),
+        ({"auto_paper_universe": "bist=thyao"}, "AUTO_PAPER_UNIVERSE_INVALID"),
+        ({"auto_paper_universe": "bist=THYAO;bist=ASELS"}, "AUTO_PAPER_UNIVERSE_INVALID"),
+        ({"auto_paper_universe": "bealod=X"}, "AUTO_PAPER_UNIVERSE_INVALID"),
+        ({"etre_signal_file": "relative/signal.json"}, "MUST_BE_ABSOLUTE"),
+        ({"office_health_port": 8710, "office_ca_file": "x"}, "OFFICE_PORT_INVALID"),
+        ({"office_health_port": 8443}, "OFFICE_CA_FILE_REQUIRED"),
+        ({"office_ca_file": "x"}, "OFFICE_PORT_REQUIRED"),
+    ],
+)
+def test_invalid_operator_choices_refused(deploy, kwargs, error):
+    with pytest.raises(ValueError, match=error):
+        deploy.operator_config(app_port=8710, **kwargs)
+
+
+def test_office_token_rules(deploy, tmp_path):
+    config = deploy.operator_config(app_port=8710, office_read_token=True)
+    with pytest.raises(ValueError, match="OFFICE_READ_TOKEN_MISSING"):
+        deploy.runtime_env(tmp_path, _receipt(), TOKEN, config, None)
+    with pytest.raises(ValueError, match="MUST_DIFFER"):
+        deploy.runtime_env(tmp_path, _receipt(), TOKEN, config, TOKEN)
+
+
+def test_tampered_operator_file_refused(deploy):
+    config = deploy.operator_config(app_port=8710)
+    for change in ({"real_orders_allowed": True}, {"schema": "other"}, {"extra": 1}):
+        with pytest.raises((ValueError, KeyError)):
+            deploy.validate_operator({**config, **change}, 8710)
+
+
+def test_full_profile_lock_is_exact_hashed_and_cpu_torch(deploy):
+    assert deploy.FULL_LOCK == LOCK.relative_to(REPO_ROOT).as_posix()
+    text = LOCK.read_text(encoding="utf-8")
+    pins = dict(re.findall(r"^([a-z0-9][a-z0-9._-]*)==([^ \\\n]+) \\$", text, re.MULTILINE))
+    assert len(pins) >= 200
+    for name in (
+        "lightgbm",
+        "river",
+        "pyqlib",
+        "torch",
+        "gymnasium",
+        "stable-baselines3",
+        "vectorbt",
+        "nautilus-trader",
+        "fastapi",
+    ):
+        assert name in pins, name
+    assert pins["torch"] == "2.10.0"
+    assert pins["vectorbt"] == "0.28.1" and pins["nautilus-trader"] == "1.221.0"
+    blocks = re.split(r"\n(?=[a-z0-9][a-z0-9._-]*==)", text.split("\n", 7)[-1])
+    assert all("--hash=sha256:" in block for block in blocks if "==" in block)
+
+
+def test_build_backend_is_hash_pinned_and_isolation_disabled(deploy):
+    build = REPO_ROOT / "backend" / "requirements" / "windows-py312-build.lock"
+    assert deploy.BUILD_LOCK == build.relative_to(REPO_ROOT).as_posix()
+    text = build.read_text(encoding="utf-8")
+    pins = dict(re.findall(r"^([a-z0-9][a-z0-9._-]*)==([^ \\\n]+) \\$", text, re.MULTILINE))
+    full = dict(
+        re.findall(r"^([a-z0-9][a-z0-9._-]*)==([^ \\\n]+) \\$", LOCK.read_text(), re.MULTILINE)
+    )
+    assert pins == {"setuptools": full["setuptools"]}  # same pin as the full profile
+    assert text.count("--hash=sha256:") == 2
+    source = (REPO_ROOT / "scripts" / "windows_deploy.py").read_text(encoding="utf-8")
+    # The gym sdist and the editable project build only against the pinned backend.
+    assert source.count('"--no-build-isolation"') == 2
+    assert source.index("BUILD_LOCK).parts") < source.index("FULL_LOCK).parts")
+
+
+def test_auto_paper_sources_reach_the_backend(deploy, tmp_path):
+    signal = tmp_path / "etre-signal.json"
+    config = deploy.operator_config(
+        app_port=8710,
+        solana_observations=True,
+        bealod_size_quotes=True,
+        quote_feed_markets="xetra,bist",
+        auto_paper_universe="bist=THYAO,ASELS;nasdaq=AAPL",
+        etre_signal_file=str(signal),
+    )
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, config)
+    assert env["ALODBE_BEALOD_SIZE_QUOTES_APPROVED"] == "true"
+    assert env["ALODBE_QUOTE_FEED_MARKETS"] == "bist,xetra"
+    assert env["ALODBE_AUTO_PAPER_UNIVERSE"] == "bist=THYAO,ASELS;nasdaq=AAPL"
+    assert Path(env["ALODBE_ETRE_SIGNAL_FILE"]) == signal.resolve()
+    assert env["ALODBE_LIVE_TRADING"] == "false"
+    assert deploy.validate_operator(json.loads(json.dumps(config)), 8710) == config
+
+
+def test_default_config_exports_no_auto_paper_source(deploy, tmp_path):
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, deploy.operator_config(app_port=8710))
+    assert env["ALODBE_BEALOD_SIZE_QUOTES_APPROVED"] == "false"
+    for name in ("QUOTE_FEED_MARKETS", "AUTO_PAPER_UNIVERSE", "ETRE_SIGNAL_FILE"):
+        assert f"ALODBE_{name}" not in env
+
+
+def test_legacy_v1_operator_file_upgrades_with_sources_off(deploy):
+    legacy = {
+        "schema": "alodbe.operator_config.v1",
+        "binance_observations_approved": True,
+        "solana_observations_approved": False,
+        "bealod_auto_scan": False,
+        "bealod_watchlist": [],
+        "office_health_port": None,
+        "office_ca_file": None,
+        "office_read_token_configured": False,
+        "real_orders_allowed": False,
+    }
+    upgraded = deploy.validate_operator(legacy, 8710)
+    assert upgraded["schema"] == "alodbe.operator_config.v2"
+    assert upgraded["bealod_size_quotes_approved"] is False
+    assert upgraded["quote_feed_markets"] == []
+    assert upgraded["etre_signal_file"] is None
+    mint_only = {**legacy, "solana_observations_approved": True, "bealod_watchlist": [MINT]}
+    with pytest.raises(ValueError, match="RECONFIGURE"):
+        deploy.validate_operator(mint_only, 8710)
+    with pytest.raises(ValueError, match="OPERATOR_CONFIG_INVALID"):
+        deploy.validate_operator({**legacy, "real_orders_allowed": True}, 8710)
+
+
+def test_vps_preflight_is_read_only():
+    text = (REPO_ROOT / "scripts" / "vps_preflight.ps1").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    forbidden = re.compile(
+        r"\b(Set-|Stop-|Remove-|New-Item|New-Service|Out-File|Add-Content|Start-Process|"
+        r"Restart-|Rename-|Move-Item|Copy-Item|Install-|Uninstall-|Register-|Unregister-|"
+        r"Enable-|Disable-|Invoke-WebRequest|Invoke-RestMethod|sc\.exe|netsh|icacls|reg\s+add)",
+        re.IGNORECASE,
+    )
+    assert not forbidden.findall(code)
+    assert "PREFLIGHT_PASS" in text and "PREFLIGHT_FAIL" in text

@@ -12,12 +12,13 @@ class BinanceFuturesEngine(MarketEngine):
         timezone="UTC",
         session=None,
         supports_short=True,
-        max_leverage=Decimal("20"),
+        max_leverage=Decimal("5"),
         min_quantity=Decimal("0.001"),
         quantity_step=Decimal("0.001"),
         allow_fractional=True,
         notes=(
             "Paper only. No order is ever sent to Binance.",
+            "Selected strategy: ETRE_LEVERAGED_TREND (external paper worker).",
             "Per-symbol filters (tick/lot size) will come from the free public "
             "exchangeInfo endpoint in a later phase.",
         ),

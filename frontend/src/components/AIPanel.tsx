@@ -1,6 +1,7 @@
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
+import { AcademyTrainingPanel } from "./AcademyTrainingPanel";
 
 export function AIPanel() {
   const { data, error } = useApi(api.integrations);
@@ -24,6 +25,7 @@ export function AIPanel() {
           </article>
         ))}
       </div>
+      <AcademyTrainingPanel integrations={data} />
     </section>
   );
 }

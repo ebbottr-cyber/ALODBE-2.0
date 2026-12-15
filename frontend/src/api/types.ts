@@ -1,4 +1,20 @@
+export interface ResearchResources {
+  scope: "single_backend_research_admission";
+  active_workload: "training" | "simulation" | null;
+  admission_allowed: boolean;
+  reason: string;
+  memory_reason: string;
+  total_mib: number | null;
+  available_mib: number | null;
+  used_pct: number | null;
+  min_available_mib: number;
+  max_used_pct: number;
+  hard_memory_limit: false;
+  existing_services_controlled: false;
+}
+
 export interface HealthDetailed {
+  research_resources?: ResearchResources;
   status: "ok" | "degraded";
   foundation: string;
   version: string;
@@ -9,7 +25,7 @@ export interface HealthDetailed {
   live_trading_enabled: boolean;
   kill_switch_active: boolean;
   database: { ok: boolean; journal_mode?: string; schema_version?: number; error?: string };
-  markets: { id: string; state: string; session_open_now: boolean }[];
+  markets: { id: string; state: string; session_open_now: boolean; execution_quote_configured: boolean }[];
   data_sources: { id: string; state: string; detail: string }[];
   ai_integrations: { id: string; status: string }[];
   ai_integrations_ready: number;
@@ -29,6 +45,7 @@ export interface Market {
   supports_short: boolean;
   max_leverage: string;
   state: string;
+  execution_quote_configured: boolean;
   live_trading: false;
   data_sources: string[];
   notes: string[];
@@ -47,6 +64,9 @@ export interface RiskLimits {
 
 export interface RiskOverview {
   kill_switch_active: boolean;
+  kill_switch_scope: "alodbe_internal_paper_only";
+  external_markets: string[];
+  external_risk_linked: boolean;
   limits: Record<string, RiskLimits>;
 }
 
@@ -76,4 +96,330 @@ export interface AIIntegration {
   capabilities: string[];
   license: string;
   notes: string[];
+}
+
+
+export interface DataSourceStatus {
+  id: string;
+  name: string;
+  markets: string[];
+  is_free: boolean;
+  requires_network: boolean;
+  state: string;
+  detail: string;
+}
+
+export interface DataQuality {
+  market_id: string;
+  adapter_id: string;
+  symbol: string;
+  timeframe: string;
+  sample_limit: number;
+  sample_only: true;
+  status: "rejected" | "gap_review_required" | "structural_checks_passed";
+  quality: {
+    rows: number;
+    first_open: string | null;
+    last_open: string | null;
+    invalid_rows: number;
+    duplicate_rows: number;
+    out_of_order_rows: number;
+    unclosed_rows: number;
+    candidate_missing_bars: number;
+    irregular_intervals: number;
+    gap_scope: string;
+  };
+  execution_allowed: false;
+}
+
+export interface EtreStatus {
+  strategy: string;
+  status: "not_configured" | "fresh_report" | "stale" | "worker_not_running" | "unavailable_or_invalid";
+  entry_enabled_reported: boolean | null;
+  cycle_fresh: boolean;
+  entry_ready_reported: boolean;
+  last_cycle: number | null;
+  blocked_reported?: boolean;
+  central_risk_linked: false;
+  worker_identity_verified: false;
+  real_orders_allowed: false;
+  summary: { currency: "USDT"; equity: number | null; realized_pnl: number | null;
+    unrealized_pnl: number | null; funding_pnl: number | null; fees_paid: number | null;
+    open_positions: number | null } | null;
+}
+
+export interface BealodShadowStatus {
+  strategy: string;
+  mode: "observation_only";
+  auto_scan_requested: boolean;
+  worker_running: boolean;
+  source_configured: boolean;
+  max_open_positions: number;
+  reference_entry_budget_usd: string;
+  execution_enabled: false;
+  real_orders_allowed: false;
+  market_timestamp_verified: false;
+  watches: {
+    mint: string;
+    pair_address: string;
+    quote_mint: string;
+    attempt: { attempted_utc: string; status: string } | null;
+    decision: {
+      state: "LONG_BIAS" | "FLAT_BIAS" | "HOLD";
+      reason: string;
+      observations: number;
+      signal_at: string | null;
+      observed_at: string | null;
+      executable: false;
+    };
+  }[];
+}
+
+export interface ExternalReplay {
+  engine: "vectorbt" | "nautilus";
+  library_version: string;
+  execution_assumption: string;
+  reconciliation: "MATCH" | "DIFFERENCE";
+  mismatch_count: number;
+  mismatches: string[];
+  planned_orders: number;
+  simulated_fills: number;
+  fees_paid: string;
+  ending_equity_from_fills: string;
+  net_pnl_from_fills: string;
+}
+export interface EquityResearch {
+  simulation_engine?: "native" | "vectorbt" | "nautilus";
+  external_replay?: ExternalReplay;
+  strategy: string;
+  market_id: string;
+  currency: string;
+  adapter_id: string;
+  instrument_id: string;
+  mode: "historical_research_only";
+  status: "BLOCKED" | "RESEARCH_COMPLETE";
+  reason: string;
+  latest_bias: "HOLD" | "LONG_BIAS" | "FLAT_BIAS";
+  execution_enabled: false;
+  real_orders_allowed: false;
+  sample_only: true;
+  sample_limit: number;
+  quality: DataQuality["quality"];
+  dataset_sha256?: string;
+  sma20?: string;
+  sma50?: string;
+  metrics: {
+    initial_cash: string;
+    ending_cash: string;
+    ending_equity_close_mark: string;
+    net_pnl_close_mark: string;
+    return_pct: string;
+    max_drawdown_pct_close_marks: string;
+    fees_paid: string;
+    entry_count: number;
+    completed_round_trips: number;
+    open_quantity: string;
+    simulated_trade_count: number;
+  } | null;
+  recent_simulated_trades: {
+    side: "buy" | "sell";
+    signal_bar_open_utc: string;
+    simulated_open_utc: string;
+    quantity: string;
+    simulated_price: string;
+    fee: string;
+  }[];
+}
+
+export interface PortfolioResearchMetrics {
+  return_pct: number;
+  max_drawdown_pct: number;
+  trades: number;
+  open_position: boolean;
+  cash_reference_return_pct: number;
+  long_reference_return_pct: number;
+}
+export interface ResearchMetrics {
+  portfolio_validation?: PortfolioResearchMetrics;
+  portfolio_test?: PortfolioResearchMetrics;
+  training_steps?: number;
+  algorithm?: string;
+  dataset_sha256?: string;
+  train_rows?: number;
+  validation?: { accuracy: number; majority_accuracy: number; balanced_accuracy: number; brier_loss: number };
+  test?: { accuracy: number; majority_accuracy: number; balanced_accuracy: number; brier_loss: number };
+  baseline_gate?: "PASS" | "FAIL";
+  artifact_persisted?: boolean;
+  artifact_sha256?: string;
+  artifact_format?: string;
+  execution_authorized?: false;
+}
+export interface AcademyModel {
+  id: number;
+  name: string;
+  integration: string;
+  market_id: string | null;
+  version: number;
+  status: string;
+  metrics: ResearchMetrics | null;
+}
+export interface AcademyJob {
+  id: number;
+  model_id: number;
+  status: "queued" | "running" | "succeeded" | "failed";
+  dataset: { symbol: string; adapter_id: string; timeframe: string };
+  error: string | null;
+  metrics: ResearchMetrics | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export interface ResearchArtifact {
+  job_id: number;
+  model_id: number;
+  format: string;
+  sha256: string;
+  byte_count: number;
+  integrity_verified: boolean;
+  execution_authorized: false;
+}
+
+export interface OfficeHealth {
+  state: "not_connected" | "health_reachable" | "health_degraded";
+  reason: string;
+  configured: boolean;
+  checked_at: string | null;
+  health: { ok: boolean; version: string; db: string; llm: string } | null;
+  agent_status_verified: false;
+  decision_exchange_enabled: false;
+  execution_authorized: false;
+  real_orders_allowed: false;
+}
+export interface OfficeSnapshot {
+  schema: "alodbe.office_snapshot.v1";
+  observed_at: string;
+  scope: "read_only_coordination";
+  real_orders_allowed: false;
+  office_execution_authorized: false;
+  decision_exchange_enabled: false;
+  internal_kill_switch_active: boolean;
+  external_etre_risk_linked: false;
+  markets: { id: string; state: string; paper_accounts_internal: number; external_execution: boolean }[];
+  training_job_counts: { queued: number; running: number; succeeded: number; failed: number };
+  office_health: OfficeHealth;
+}
+
+export interface TerminalCurrencyTotal {
+  currency: string;
+  initial_cash: string;
+  cash: string;
+  equity: string;
+  net_pnl_last_fill: string;
+  open_positions: number;
+}
+export interface TerminalOverview {
+  research_resources?: ResearchResources;
+  observed_at: string;
+  trading_mode: "paper";
+  real_orders_allowed: false;
+  internal_kill_switch_active: boolean;
+  external_etre_risk_linked: false;
+  portfolio: {
+    scope: "internal_paper_only";
+    marking: "last_fill_price_not_live";
+    totals_by_currency: TerminalCurrencyTotal[];
+    accounts: (TerminalCurrencyTotal & { id: number; name: string; market_id: string })[];
+    positions: {
+      account_id: number; market_id: string; currency: string; symbol: string;
+      quantity: string; avg_price: string; last_fill_price: string;
+      unrealized_pnl_last_fill: string; updated_at: string;
+    }[];
+    position_count: number;
+    positions_truncated: boolean;
+    daily_equity_change: null;
+  };
+  markets: TerminalMarket[];
+  etre: EtreStatus;
+  bealod: BealodShadowStatus;
+  academy: {
+    integrations: { id: string; status: string }[];
+    jobs: { queued: number; running: number; succeeded: number; failed: number };
+    model_execution_authorized: false;
+  };
+  office: OfficeHealth;
+  news: {
+    status: "not_configured" | "invalid" | "stale" | "local_snapshot";
+    source: string | null;
+    updated_at: string | null;
+    publisher_verified: false;
+    network_used: false;
+    items: { title: string; url: string; publisher: string; published_at: string }[];
+  };
+}
+
+export interface TerminalMarket {
+  id: string;
+  name: string;
+  state: string;
+  session_open_now: boolean;
+  execution_quote_configured: boolean;
+  paper_accounts: number;
+  open_positions: number;
+  last_paper_fill_at: string | null;
+  risk: {
+    trading_enabled: boolean;
+    kill_switch_active: boolean;
+    max_daily_loss: string;
+    max_drawdown_pct: string;
+    max_open_positions: number;
+  };
+  auto_paper: AutoPaperState;
+  blockers: string[];
+  strategy: string;
+  worker: AutoPaperWorkerStatus;
+  ai_model: { status: "MODEL_NOT_CONNECTED" | "MODEL_PROMOTED_INFERENCE_NOT_CONNECTED"; model_id?: number };
+  promoted_ai_model: { model_id: number; promoted_at: string } | null;
+  model_promotion_requires_operator: true;
+  no_trade_reason: string | null;
+  academy_feedback_count: number;
+  history: { closed_trades: number; last_closed_at: string | null; open_trades: number };
+  auto_account: {
+    id: number;
+    currency: string;
+    cash: string;
+    equity: string;
+    daily_pnl: string | null;
+    total_pnl: string;
+    open_positions: number;
+    drawdown_pct: string;
+  } | null;
+}
+
+export type AutoPaperState =
+  | "STOPPED"
+  | "WARMUP"
+  | "READY"
+  | "AUTO_PAPER_RUNNING"
+  | "HOLD"
+  | "RISK_STOP"
+  | "DATA_STALE"
+  | "BLOCKED"
+  | "ERROR";
+
+export interface AutoPaperWorkerStatus {
+  market_id: string;
+  strategy: string;
+  enabled: boolean;
+  thread_alive: boolean;
+  account_id: number | null;
+  state: AutoPaperState;
+  reason: string | null;
+  heartbeat_at: string | null;
+  last_cycle_at: string | null;
+  last_price_at: string | null;
+  last_signal: string | null;
+  last_signal_at: string | null;
+  cycles: number;
+  approved_at: string | null;
+  interval_seconds: number;
+  real_orders_allowed: false;
 }

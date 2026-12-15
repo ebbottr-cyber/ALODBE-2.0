@@ -32,6 +32,17 @@ jobs:
             "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='checked out %H'
+      - name: Parse every PowerShell script
+        shell: pwsh
+        working-directory: .
+        run: |
+          $failed = 0
+          foreach ($file in Get-ChildItem -Path scripts -Filter *.ps1) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            foreach ($e in $errors) { $failed++; Write-Host "$($file.Name):$($e.Extent.StartLineNumber) $($e.Message)" }
+          }
+          if ($failed) { throw "POWERSHELL_PARSE_FAILED: $failed" }
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -39,6 +50,53 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest
+      - name: Install optional ML research libraries
+        run: |
+          python -m pip install --only-binary=:all: -e ".[ai-lightgbm,ai-river]"
+      - name: Test actual LightGBM and River training
+        env:
+          ALODBE_REQUIRE_ML_TESTS: "1"
+        run: python -m pytest tests/test_supervised.py
+      - name: Install and test Qlib in isolated Python environment
+        shell: bash
+        env:
+          ALODBE_REQUIRE_QLIB_TESTS: "1"
+        run: |
+          python -m venv .qlib-ci
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py=".qlib-ci/Scripts/python.exe"
+          else
+            py=".qlib-ci/bin/python"
+          fi
+          "$py" -m pip install --only-binary=pyqlib -e ".[dev,ai-qlib]"
+          "$py" -m pytest tests/test_supervised.py -k qlib
+      - name: Test CPU PyTorch and PPO in isolated Python environment
+        shell: bash
+        env:
+          ALODBE_REQUIRE_TORCH_TESTS: "1"
+        run: |
+          python -m venv .torch-ci
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py=".torch-ci/Scripts/python.exe"
+          else
+            py=".torch-ci/bin/python"
+          fi
+          "$py" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.10.0"
+          "$py" -m pip install -e ".[dev,ai-torch,ai-rl]"
+          "$py" -m pytest tests/test_supervised.py -k "pytorch or rl"
+      - name: Test actual VectorBT and Nautilus research replays
+        shell: bash
+        run: |
+          for engine in vectorbt nautilus; do
+            python -m venv ".sim-${engine}-ci"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              py=".sim-${engine}-ci/Scripts/python.exe"
+            else
+              py=".sim-${engine}-ci/bin/python"
+            fi
+            "$py" -m pip install -e ".[dev,ai-${engine}]"
+            ALODBE_REQUIRE_SIMULATION="$engine" "$py" -m pytest tests/test_external_simulation.py
+          done
 
   frontend:
     runs-on: ubuntu-latest
@@ -68,3 +126,59 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+
+  windows-package:
+    name: Windows deployment package
+    needs: [backend, frontend]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout tested SHA-256 commit
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 --no-tags \
+            "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build bundled PWA
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'NPM_INSTALL_FAILED' }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'PWA_BUILD_FAILED' }
+      - name: Build commit-bound ZIP and test clean Windows install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
+          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.zip'
+          $python = (Get-Command python.exe).Source
+          & $python -I -B scripts/package_windows.py --output $zip --commit $commit
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP_BUILD_FAILED' }
+          & ./scripts/test_windows_package.ps1 -Package $zip -Commit $commit -Python $python
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ALODBE-2.0-Windows.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.sha256') -Encoding ascii
+          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-Windows.commit') -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alodbe-windows-tested-package
+          path: |
+            ${{ runner.temp }}/ALODBE-2.0-Windows.zip
+            ${{ runner.temp }}/ALODBE-2.0-Windows.sha256
+            ${{ runner.temp }}/ALODBE-2.0-Windows.commit
+          if-no-files-found: error
+          retention-days: 14

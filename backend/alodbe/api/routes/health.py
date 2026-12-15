@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
-from alodbe import FOUNDATION_TAG, __version__
+from alodbe import FOUNDATION_TAG, RELEASE_LABEL, __version__
 from alodbe.ai.contracts import IntegrationStatus
 from alodbe.api.deps import get_services
 from alodbe.core.clock import utc_iso
@@ -36,7 +36,12 @@ def detailed(services: Svc, response: Response) -> dict:
     now = services.clock.now()
     db = services.db.health()
     engines = [
-        {"id": e.id, "state": e.state().value, "session_open_now": e.is_session_open(now)}
+        {
+            "id": e.id,
+            "state": e.state().value,
+            "session_open_now": e.is_session_open(now),
+            "execution_quote_configured": services.quotes.is_configured(e.id),
+        }
         for e in services.markets.all()
     ]
     integrations = [
@@ -57,6 +62,7 @@ def detailed(services: Svc, response: Response) -> dict:
     return {
         "status": overall,
         "foundation": FOUNDATION_TAG,
+        "release": RELEASE_LABEL,
         "version": __version__,
         "time": utc_iso(now),
         "uptime_seconds": round(time.monotonic() - services.started_monotonic, 3),
@@ -72,6 +78,7 @@ def detailed(services: Svc, response: Response) -> dict:
             1 for i in integrations if i["status"] == IntegrationStatus.READY.value
         ),
         "ai_office": services.office.state().value,
+        "research_resources": services.research_gate.status(),
         "runtime": {
             "python": sys.version.split()[0],
             "platform": platform.platform(),

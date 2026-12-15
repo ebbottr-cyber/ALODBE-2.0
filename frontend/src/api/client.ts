@@ -1,4 +1,4 @@
-import type { AIIntegration, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -9,15 +9,45 @@ export class ApiError extends Error {
   }
 }
 
+// Memory only: never write the operator token to localStorage, URLs or the service worker.
+let accessToken: string | null = null;
+
+export function clearAccessToken() {
+  accessToken = null;
+}
+
+export async function authenticate(token: string): Promise<void> {
+  const res = await fetch("/api/auth/verify", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (res.status !== 204) {
+    throw new ApiError(res.status, res.status === 401 ? "Erişim anahtarı geçersiz." : "Giriş doğrulanamadı.");
+  }
+  accessToken = token;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", "application/json");
+  const token = accessToken;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const res = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers,
+    cache: "no-store",
+    redirect: "error",
   });
+  if (res.status === 401 && token && token === accessToken) {
+    clearAccessToken();
+    window.dispatchEvent(new Event("alodbe-auth-expired"));
+  }
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
   // /health/detailed returns 503 with a body when degraded: still useful to show.
-  if (!res.ok && !(res.status === 503 && body)) {
+  if (!res.ok && !(path === "/api/health/detailed" && res.status === 503 && body)) {
     const detail = body && typeof body.detail === "string" ? body.detail : res.statusText;
     throw new ApiError(res.status, detail);
   }
@@ -25,8 +55,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  dashboard: () => request<TerminalOverview>("/api/dashboard"),
   health: () => request<HealthDetailed>("/api/health/detailed"),
+  officeStatus: () => request<OfficeHealth>("/api/office/status"),
+  officeSnapshot: () => request<OfficeSnapshot>("/api/office/snapshot"),
   markets: () => request<Market[]>("/api/markets"),
+  etreStatus: () => request<EtreStatus>("/api/markets/binance_futures/etre"),
+  bealodShadow: () => request<BealodShadowStatus>("/api/markets/bealod_solana/shadow"),
   risk: () => request<RiskOverview>("/api/risk"),
   setKillSwitch: (active: boolean) =>
     request<{ kill_switch_active: boolean }>("/api/risk/kill-switch", {
@@ -37,4 +72,16 @@ export const api = {
   createAccount: (b: { name: string; market_id: string; initial_cash: string; fee_bps: string }) =>
     request<PaperAccount>("/api/paper/accounts", { method: "POST", body: JSON.stringify(b) }),
   integrations: () => request<AIIntegration[]>("/api/ai/integrations"),
+  models: () => request<AcademyModel[]>("/api/ai/models"),
+  trainingJobs: () => request<AcademyJob[]>("/api/ai/jobs"),
+  registerModel: (b: { name: string; integration: string; market_id: string }) =>
+    request<AcademyModel>("/api/ai/models", { method: "POST", body: JSON.stringify({ ...b, params: {} }) }),
+  trainModel: (id: number, b: { adapter_id: string; symbol: string; timeframe: "1d" }) =>
+    request<AcademyJob>(`/api/ai/models/${id}/train`, { method: "POST", body: JSON.stringify(b) }),
+  researchArtifact: (id: number) => request<ResearchArtifact>(`/api/ai/jobs/${id}/artifact`),
+  dataSources: () => request<DataSourceStatus[]>("/api/data/sources"),
+  equityResearch: (market: string, params: Record<string, string>) =>
+    request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
+  checkQuality: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
+    request<DataQuality>(`/api/data/quality?${new URLSearchParams(params)}`),
 };

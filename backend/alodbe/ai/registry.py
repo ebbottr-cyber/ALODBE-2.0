@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import sqlite3
+import sys
+import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -14,17 +20,29 @@ from alodbe.ai.contracts import (
     Capability,
     IntegrationUnavailableError,
     TrainingDataset,
+    TrainingResult,
 )
 from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
+from alodbe.ai.supervised import DAILY_RESEARCH_ALGORITHMS, EQUITIES, MAX_BARS
+from alodbe.ai.training_worker import MARKER, decode_result, encode_dataset
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
+from alodbe.core.isolated import IsolatedWorkerError, WorkerLimits, run_isolated
+from alodbe.core.procident import kill_verified, process_start_token, same_process_alive
+from alodbe.core.resources import ResearchBlocked, ResearchGate
 from alodbe.data.base import Timeframe
+from alodbe.data.quality import assess_candles
 from alodbe.data.registry import DataSourceRegistry
+from alodbe.markets.registry import MarketRegistry
 
 log = logging.getLogger(__name__)
 
 MODEL_STATUSES = ("registered", "training", "trained", "failed", "archived")
 JOB_STATUSES = ("queued", "running", "succeeded", "failed")
+#: A trained model is never retrained in place: a new version keeps the old one intact.
+TRAINABLE_MODEL_STATUSES = ("registered", "failed")
+DEFAULT_TRAINING_LIMITS = WorkerLimits(timeout_seconds=3600, max_rss_mib=4096)
+HEARTBEAT_SECONDS = 10.0
 
 
 class IntegrationRegistry:
@@ -143,6 +161,8 @@ class TrainingService:
         data_sources: DataSourceRegistry,
         clock: Clock,
         executor: ThreadPoolExecutor | None = None,
+        research_gate: ResearchGate | None = None,
+        limits: WorkerLimits = DEFAULT_TRAINING_LIMITS,
     ) -> None:
         self._db = db
         self._models = models
@@ -151,6 +171,74 @@ class TrainingService:
         self._clock = clock
         self._executor = executor
         self._owns_executor = executor is None
+        self._research_gate = research_gate or ResearchGate()
+        self._limits = limits
+        self._closed = False
+        #: Ownership of jobs this service runs (DB lease); identity of this process.
+        self.instance_id = uuid.uuid4().hex
+        self._owner_pid = os.getpid()
+        self._owner_started = process_start_token(self._owner_pid)
+
+    def recover_interrupted(self) -> int:
+        """Fail only jobs whose owning process is gone; safe to call at any time.
+
+        A job is left alone while it belongs to this service or to a live process
+        with the recorded PID *and* start time. A dead owner's job is failed
+        atomically (conditional update), and its worker child, if still running
+        with the recorded identity, is terminated as an orphan first. Rows from
+        before migration 8 carry no owner and count as dead (the database is
+        protected by the single-instance lock).
+        """
+        now = utc_iso(self._clock.now())
+        recovered = 0
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ai_training_jobs WHERE status IN ('queued','running')"
+            ).fetchall()
+        for row in rows:
+            if row["owner_instance"] == self.instance_id:
+                continue
+            if same_process_alive(row["owner_pid"], row["owner_started"]):
+                continue
+            if row["worker_pid"] and row["worker_started"]:
+                if kill_verified(row["worker_pid"], row["worker_started"]):
+                    log.warning("terminated orphan training worker pid=%s", row["worker_pid"])
+            with self._db.transaction() as conn:
+                updated = conn.execute(
+                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? "
+                    "WHERE id=? AND status IN ('queued','running') AND owner_instance IS ?",
+                    ("interrupted_by_restart", now, row["id"], row["owner_instance"]),
+                ).rowcount
+                if updated:
+                    conn.execute(
+                        "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
+                        "updated_at=? WHERE id=? AND status='training'",
+                        (now, row["model_id"]),
+                    )
+                    recovered += 1
+        if recovered:
+            log.warning("Marked %d interrupted training job(s) as failed", recovered)
+        return recovered
+
+    def _heartbeat(self, job_id: int, stop: threading.Event) -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                with self._db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE ai_training_jobs SET heartbeat_at=? WHERE id=? "
+                        "AND owner_instance=?",
+                        (utc_iso(self._clock.now()), job_id, self.instance_id),
+                    )
+            except sqlite3.Error:
+                log.warning("training heartbeat write failed for job %s", job_id)
+
+    def _record_worker(self, job_id: int, pid: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_training_jobs SET worker_pid=?, worker_started=? "
+                "WHERE id=? AND owner_instance=?",
+                (pid, process_start_token(pid), job_id, self.instance_id),
+            )
 
     def _pool(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -158,32 +246,78 @@ class TrainingService:
         return self._executor
 
     def shutdown(self) -> None:
+        self._closed = True
         if self._executor is not None and self._owns_executor:
-            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._executor.shutdown(wait=True, cancel_futures=False)
             self._executor = None
 
     def submit(
         self, model_id: int, dataset: dict[str, Any], run_inline: bool = False
     ) -> dict[str, Any]:
+        if self._closed:
+            raise ResearchBlocked("TRAINING_SERVICE_CLOSED")
         model = self._models.get(model_id)
+        if model["status"] not in TRAINABLE_MODEL_STATUSES:
+            raise ValueError("model_not_trainable_register_new_version")
         integration = self._integrations.get(model["integration"])
         integration.ensure_ready(Capability.TRAIN)
         for key in ("symbol", "timeframe", "adapter_id"):
             if not dataset.get(key):
                 raise ValueError(f"dataset.{key} is required")
         Timeframe(dataset["timeframe"])
-        self._data.get(dataset["adapter_id"])  # KeyError if unknown
-        now = utc_iso(self._clock.now())
-        with self._db.transaction() as conn:
-            cur = conn.execute(
-                "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
-                (model_id, "queued", json.dumps(dataset), now),
-            )
-            job_id = cur.lastrowid
-        if run_inline:
-            self._run(job_id)
-        else:
-            self._pool().submit(self._run, job_id)
+        adapter = self._data.get(dataset["adapter_id"])  # KeyError if unknown
+        if model["market_id"] and model["market_id"] not in adapter.info.markets:
+            raise ValueError("dataset_market_mismatch")
+        if model["integration"] in DAILY_RESEARCH_ALGORITHMS:
+            if model["market_id"] not in EQUITIES or dataset["timeframe"] != "1d":
+                raise ValueError("equity_daily_training_only")
+            if adapter.info.requires_network:
+                raise ValueError("supervised_training_requires_local_history")
+            if model["params"]:
+                raise ValueError("supervised_v1_requires_fixed_default_parameters")
+        token = self._research_gate.acquire("training")
+        job_id = None
+        try:
+            if self._closed:
+                raise ResearchBlocked("TRAINING_SERVICE_CLOSED")
+            now = utc_iso(self._clock.now())
+            with self._db.transaction() as conn:
+                if conn.execute(
+                    "SELECT 1 FROM ai_training_jobs WHERE status IN ('queued','running') LIMIT 1"
+                ).fetchone():
+                    raise ResearchBlocked("training_worker_busy")
+                cur = conn.execute(
+                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at,"
+                    "owner_instance,owner_pid,owner_started,heartbeat_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        model_id,
+                        "queued",
+                        json.dumps(dataset),
+                        now,
+                        self.instance_id,
+                        self._owner_pid,
+                        self._owner_started,
+                        now,
+                    ),
+                )
+                job_id = cur.lastrowid
+            if run_inline:
+                self._run(job_id, token)
+            else:
+                self._pool().submit(self._run, job_id, token)
+        except BaseException:
+            try:
+                if job_id is not None:
+                    with self._db.transaction() as conn:
+                        conn.execute(
+                            "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? "
+                            "WHERE id=? AND status='queued'",
+                            ("training_submission_interrupted", utc_iso(self._clock.now()), job_id),
+                        )
+            finally:
+                self._research_gate.release(token)
+            raise
         return self.get_job(job_id)
 
     def _update_job(self, job_id: int, **fields: Any) -> None:
@@ -193,22 +327,53 @@ class TrainingService:
                 f"UPDATE ai_training_jobs SET {cols} WHERE id=?", (*fields.values(), job_id)
             )
 
-    def _run(self, job_id: int) -> None:
+    def _run(self, job_id: int, token: str) -> None:
+        stop = threading.Event()
+        beat = threading.Thread(
+            target=self._heartbeat, args=(job_id, stop), name=f"ai-heartbeat-{job_id}", daemon=True
+        )
+        beat.start()
+        try:
+            self._run_job(job_id, token)
+        finally:
+            stop.set()
+            beat.join(timeout=5)
+            self._research_gate.release(token)
+
+    def _run_job(self, job_id: int, token: str) -> None:
         job = self.get_job(job_id)
         model = self._models.get(job["model_id"])
         integration = self._integrations.get(model["integration"])
         spec = job["dataset"]
-        self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
-        self._models.set_status(model["id"], "training")
         try:
+            self._research_gate.recheck(token)
+            self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
+            self._models.set_status(model["id"], "training", metrics=None, artifact_path=None)
             adapter = self._data.get(spec["adapter_id"])
             start = datetime.fromisoformat(spec["start"]) if spec.get("start") else None
             end = datetime.fromisoformat(spec["end"]) if spec.get("end") else None
-            candles = adapter.fetch_candles(
-                spec["symbol"], Timeframe(spec["timeframe"]), start, end
+            if model["integration"] in DAILY_RESEARCH_ALGORITHMS:
+                candles = adapter.fetch_candles(
+                    spec["symbol"], Timeframe(spec["timeframe"]), start, end, limit=MAX_BARS + 1
+                )
+                if len(candles) > MAX_BARS:
+                    raise ValueError("training_date_range_exceeds_10000_bars")
+            else:
+                candles = adapter.fetch_candles(
+                    spec["symbol"], Timeframe(spec["timeframe"]), start, end
+                )
+            market_id = model["market_id"]
+            if market_id is None and len(adapter.info.markets) == 1:
+                market_id = adapter.info.markets[0]
+            engine = MarketRegistry().get(market_id) if market_id else None
+            quality = assess_candles(
+                candles, spec["symbol"], Timeframe(spec["timeframe"]), self._clock.now(), engine
             )
-            if not candles:
-                raise ValueError("dataset is empty")
+            self._update_job(job_id, dataset=json.dumps({**spec, "quality": asdict(quality)}))
+            if not quality.structurally_valid:
+                raise ValueError("dataset_quality_rejected")
+            if quality.candidate_missing_bars or quality.irregular_intervals:
+                raise ValueError("dataset_gap_review_required")
             dataset = TrainingDataset(
                 market_id=model["market_id"] or "",
                 symbol=spec["symbol"],
@@ -216,23 +381,134 @@ class TrainingService:
                 adapter_id=spec["adapter_id"],
                 candles=tuple(candles),
             )
-            result = integration.train(model["params"], dataset)
+            self._research_gate.recheck(token)
+            result = self._train(integration, model["params"], dataset, job_id)
+            self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden
             log.exception("training job %s failed", job_id)
-            self._update_job(
-                job_id, status="failed", error=str(exc), finished_at=utc_iso(self._clock.now())
-            )
-            self._models.set_status(model["id"], "failed")
+            now = utc_iso(self._clock.now())
+            with self._db.transaction() as conn:
+                conn.execute(
+                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? WHERE id=?",
+                    (str(exc), now, job_id),
+                )
+                conn.execute(
+                    "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
+                    "updated_at=? WHERE id=?",
+                    (now, model["id"]),
+                )
             return
-        self._update_job(
-            job_id,
-            status="succeeded",
-            metrics=json.dumps(result.metrics),
-            finished_at=utc_iso(self._clock.now()),
+
+    def _train(
+        self,
+        integration: AIIntegration,
+        params: dict[str, Any],
+        dataset: TrainingDataset,
+        job_id: int | None = None,
+    ) -> TrainingResult:
+        """Catalog integrations train in a child process with time and memory caps.
+
+        Only integrations injected by tests (not in the catalog) run in-process.
+        """
+        if type(integration) not in ALL_INTEGRATIONS:
+            return integration.train(params, dataset)
+        payload = json.dumps(
+            {
+                "integration_id": integration.descriptor.id,
+                "params": params,
+                "dataset": encode_dataset(dataset),
+            },
+            allow_nan=False,
+        ).encode("utf-8")
+        try:
+            outcome = run_isolated(
+                [sys.executable, "-I", "-m", "alodbe.ai.training_worker"],
+                payload,
+                self._limits,
+                host_emergency=self._research_gate.emergency,
+                on_spawn=(lambda pid: self._record_worker(job_id, pid)) if job_id else None,
+            )
+        except IsolatedWorkerError as exc:
+            if exc.detail:
+                log.warning("training worker stderr: %s", exc.detail)
+            raise RuntimeError(exc.reason) from None
+        records = [
+            line[len(MARKER) :]
+            for line in outcome.stdout.decode("utf-8", errors="replace").splitlines()
+            if line.startswith(MARKER)
+        ]
+        if len(records) != 1:
+            raise RuntimeError("training_worker_result_missing")
+        result = decode_result(records[0])
+        result.metrics["worker"] = {
+            "isolated_process": True,
+            "peak_rss_mib": outcome.peak_rss_mib,
+            "elapsed_seconds": outcome.elapsed_seconds,
+            "max_rss_mib": self._limits.max_rss_mib,
+            "timeout_seconds": self._limits.timeout_seconds,
+        }
+        return result
+
+    def _finish_success(self, job_id: int, model_id: int, result: TrainingResult) -> None:
+        metrics = dict(result.metrics)
+        payload = None
+        artifact = result.research_artifact
+        if artifact is not None:
+            format_id = artifact.get("format")
+            if format_id not in (
+                "lightgbm_native_text_v1",
+                "river_logistic_snapshot_v1",
+                "qlib_ridge_snapshot_v1",
+                "pytorch_mlp_snapshot_v1",
+                "ppo_policy_snapshot_v1",
+            ):
+                raise ValueError("unsupported_research_artifact_format")
+            payload = json.dumps(artifact, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            encoded = payload.encode("utf-8")
+            if not 0 < len(encoded) <= 8 * 1024 * 1024:
+                raise ValueError("research_artifact_size_limit")
+            digest = hashlib.sha256(encoded).hexdigest()
+            metrics.update(
+                artifact_persisted=True,
+                artifact_sha256=digest,
+                artifact_format=format_id,
+                artifact_bytes=len(encoded),
+                execution_authorized=False,
+            )
+        metrics_json = json.dumps(metrics, allow_nan=False)
+        now = utc_iso(self._clock.now())
+        with self._db.transaction() as conn:
+            if payload is not None:
+                conn.execute(
+                    "INSERT INTO ai_research_artifacts VALUES(?,?,?,?,?,?,?)",
+                    (job_id, model_id, format_id, payload, digest, len(encoded), now),
+                )
+            conn.execute(
+                "UPDATE ai_training_jobs SET status='succeeded',metrics=?,finished_at=? WHERE id=?",
+                (metrics_json, now, job_id),
+            )
+            conn.execute(
+                "UPDATE ai_models SET status='trained',metrics=?,artifact_path=?,updated_at=? "
+                "WHERE id=?",
+                (metrics_json, result.artifact_path, now, model_id),
+            )
+
+    def artifact_metadata(self, job_id: int) -> dict[str, Any]:
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT job_id,model_id,format,sha256,byte_count,created_at,payload "
+                "FROM ai_research_artifacts WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"research artifact for job {job_id} not found")
+        result = dict(row)
+        raw = result.pop("payload").encode("utf-8")
+        result["integrity_verified"] = (
+            len(raw) == result["byte_count"] and hashlib.sha256(raw).hexdigest() == result["sha256"]
         )
-        self._models.set_status(
-            model["id"], "trained", metrics=result.metrics, artifact_path=result.artifact_path
-        )
+        result["execution_authorized"] = False
+        return result
 
     def get_job(self, job_id: int) -> dict[str, Any]:
         with self._db.connection() as conn:

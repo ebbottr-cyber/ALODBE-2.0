@@ -109,14 +109,31 @@ class MarketEngine:
             return EngineState.NO_DATA_SOURCE
         return EngineState.READY
 
-    def is_session_open(self, at: datetime) -> bool:
+    def session_status(self, at: datetime) -> tuple[bool, str]:
+        """(open?, reason). Holidays and early closes come from the static calendar."""
+        from alodbe.markets.calendars import session_window
+
         session = self.spec.session
         if session is None:
-            return True
-        local = at.astimezone(ZoneInfo(self.spec.timezone))
+            return True, "24_7"
+        tz = ZoneInfo(self.spec.timezone)
+        local = at.astimezone(tz)
         if local.weekday() not in session.weekdays:
-            return False
-        return session.open <= local.time() < session.close
+            return False, "weekend"
+        window = session_window(self.id, tz, local.date(), session.open, session.close)
+        if window is None:
+            from alodbe.markets.calendars import CALENDARS
+
+            calendar = CALENDARS.get(self.id)
+            if calendar is not None:
+                return False, calendar.status(local.date())[1]
+            return False, "closed"
+        if not window[0] <= at < window[1]:
+            return False, "outside_regular_hours"
+        return True, "regular_session"
+
+    def is_session_open(self, at: datetime) -> bool:
+        return self.session_status(at)[0]
 
     # --- validation --------------------------------------------------------
     def normalize_symbol(self, symbol: str) -> str:
@@ -170,6 +187,7 @@ class MarketEngine:
                 "weekdays": list(s.session.weekdays),
             },
             "session_open_now": self.is_session_open(at),
+            "session_reason": self.session_status(at)[1],
             "supports_short": s.supports_short,
             "max_leverage": str(s.max_leverage),
             "min_quantity": str(s.min_quantity),

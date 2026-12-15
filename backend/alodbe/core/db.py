@@ -108,6 +108,245 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        2,
+        """
+        CREATE TABLE equity_history_series (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL CHECK (market_id IN ('bist','nasdaq','nyse','xetra')),
+            instrument_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            permission_ref TEXT NOT NULL,
+            price_basis TEXT NOT NULL CHECK (price_basis IN ('raw','adjusted')),
+            UNIQUE (market_id, instrument_id, timeframe)
+        );
+
+        CREATE TABLE equity_history_bars (
+            series_id INTEGER NOT NULL REFERENCES equity_history_series(id),
+            opened_utc TEXT NOT NULL,
+            open TEXT NOT NULL,
+            high TEXT NOT NULL,
+            low TEXT NOT NULL,
+            close TEXT NOT NULL,
+            volume TEXT NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            ingested_utc TEXT NOT NULL,
+            PRIMARY KEY (series_id, opened_utc)
+        );
+        """,
+    ),
+    (
+        3,
+        """
+        CREATE TABLE bealod_shadow_samples (
+            mint TEXT NOT NULL,
+            pair_address TEXT NOT NULL,
+            quote_mint TEXT NOT NULL,
+            retrieved_utc TEXT NOT NULL,
+            price_usd TEXT NOT NULL,
+            liquidity_usd TEXT,
+            PRIMARY KEY (mint, pair_address, quote_mint, retrieved_utc)
+        );
+
+        CREATE TABLE bealod_shadow_attempts (
+            mint TEXT PRIMARY KEY,
+            attempted_utc TEXT NOT NULL,
+            status TEXT NOT NULL
+        );
+        """,
+    ),
+    (
+        4,
+        """
+        CREATE TABLE bealod_paper_intents (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            intent_key TEXT NOT NULL,
+            order_id INTEGER NOT NULL UNIQUE REFERENCES paper_orders(id),
+            mint TEXT NOT NULL,
+            pair_address TEXT NOT NULL,
+            quote_mint TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            quote_ref TEXT NOT NULL,
+            quote_observed_utc TEXT NOT NULL,
+            signal_utc TEXT,
+            raw_price_usd TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            PRIMARY KEY (account_id, intent_key),
+            UNIQUE (account_id, source_id, quote_ref)
+        );
+        """,
+    ),
+    (
+        5,
+        """
+        CREATE TABLE ai_research_artifacts (
+            job_id INTEGER PRIMARY KEY REFERENCES ai_training_jobs(id),
+            model_id INTEGER NOT NULL REFERENCES ai_models(id),
+            format TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_ai_artifacts_model ON ai_research_artifacts(model_id);
+        """,
+    ),
+    (
+        6,
+        """
+        ALTER TABLE paper_positions ADD COLUMN marked_at TEXT;
+        ALTER TABLE paper_positions ADD COLUMN mark_source TEXT;
+        ALTER TABLE paper_accounts ADD COLUMN peak_equity TEXT;
+        CREATE TABLE paper_daily_equity (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            local_date TEXT NOT NULL,
+            start_equity TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, local_date)
+        )
+        """,
+    ),
+    (
+        7,
+        """
+        CREATE TABLE ai_model_promotions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            model_id INTEGER NOT NULL REFERENCES ai_models(id),
+            job_id INTEGER NOT NULL REFERENCES ai_training_jobs(id),
+            gate TEXT NOT NULL,
+            operator_note TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('promote','rollback_restore')),
+            promoted_at TEXT NOT NULL,
+            retired_at TEXT,
+            retired_reason TEXT CHECK (retired_reason IN ('superseded','rolled_back'))
+        );
+        CREATE UNIQUE INDEX idx_one_champion_per_market
+            ON ai_model_promotions(market_id) WHERE retired_at IS NULL
+        """,
+    ),
+    (
+        8,
+        """
+        ALTER TABLE paper_daily_equity ADD COLUMN basis TEXT;
+        CREATE TABLE paper_equity_marks (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            recorded_at TEXT NOT NULL,
+            equity TEXT NOT NULL,
+            open_positions INTEGER NOT NULL,
+            oldest_mark_at TEXT,
+            source TEXT NOT NULL,
+            PRIMARY KEY (account_id, recorded_at)
+        );
+        ALTER TABLE paper_orders ADD COLUMN client_key TEXT;
+        CREATE UNIQUE INDEX idx_paper_orders_client_key
+            ON paper_orders(account_id, client_key) WHERE client_key IS NOT NULL;
+        CREATE TABLE paper_funding (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            symbol TEXT NOT NULL,
+            funding_time TEXT NOT NULL,
+            rate TEXT NOT NULL,
+            mark_price TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            amount TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            applied_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, symbol, funding_time)
+        );
+        CREATE TABLE auto_paper_workers (
+            market_id TEXT PRIMARY KEY,
+            account_id INTEGER REFERENCES paper_accounts(id),
+            enabled INTEGER NOT NULL DEFAULT 0,
+            approved_note TEXT,
+            approved_at TEXT,
+            state TEXT NOT NULL,
+            reason TEXT,
+            heartbeat_at TEXT,
+            last_cycle_at TEXT,
+            last_price_at TEXT,
+            last_signal TEXT,
+            last_signal_at TEXT,
+            owner_instance TEXT,
+            cycles INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE auto_paper_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            account_id INTEGER,
+            at TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            symbol TEXT,
+            detail TEXT NOT NULL
+        );
+        CREATE INDEX idx_auto_paper_events_market ON auto_paper_events(market_id, id);
+        CREATE TABLE auto_paper_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            symbol TEXT NOT NULL,
+            direction TEXT NOT NULL CHECK (direction IN ('long','short')),
+            strategy_id TEXT NOT NULL,
+            model_id INTEGER,
+            regime TEXT,
+            entry_order_id INTEGER NOT NULL UNIQUE REFERENCES paper_orders(id),
+            entry_price TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            entry_fee TEXT NOT NULL,
+            stop_price TEXT NOT NULL,
+            take_price TEXT NOT NULL,
+            entry_reason TEXT NOT NULL,
+            opened_at TEXT NOT NULL,
+            exit_order_id INTEGER UNIQUE REFERENCES paper_orders(id),
+            exit_price TEXT,
+            exit_fee TEXT,
+            exit_reason TEXT,
+            closed_at TEXT,
+            gross_pnl TEXT,
+            funding TEXT,
+            net_pnl TEXT,
+            status TEXT NOT NULL CHECK (status IN ('open','closed'))
+        );
+        CREATE UNIQUE INDEX idx_one_open_auto_trade
+            ON auto_paper_trades(account_id, symbol) WHERE status='open';
+        CREATE TABLE academy_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trade_id INTEGER NOT NULL UNIQUE REFERENCES auto_paper_trades(id),
+            market_id TEXT NOT NULL,
+            account_id INTEGER NOT NULL,
+            strategy_id TEXT NOT NULL,
+            model_id INTEGER,
+            symbol TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            gross_pnl TEXT NOT NULL,
+            fees TEXT NOT NULL,
+            funding TEXT NOT NULL,
+            net_pnl TEXT NOT NULL,
+            return_pct TEXT NOT NULL,
+            holding_seconds INTEGER NOT NULL,
+            exit_reason TEXT NOT NULL,
+            regime TEXT,
+            signal_correct INTEGER NOT NULL,
+            fixture INTEGER NOT NULL DEFAULT 0,
+            recorded_at TEXT NOT NULL
+        );
+        ALTER TABLE ai_training_jobs ADD COLUMN owner_instance TEXT;
+        ALTER TABLE ai_training_jobs ADD COLUMN owner_pid INTEGER;
+        ALTER TABLE ai_training_jobs ADD COLUMN owner_started TEXT;
+        ALTER TABLE ai_training_jobs ADD COLUMN worker_pid INTEGER;
+        ALTER TABLE ai_training_jobs ADD COLUMN worker_started TEXT;
+        ALTER TABLE ai_training_jobs ADD COLUMN heartbeat_at TEXT;
+        ALTER TABLE ai_model_promotions ADD COLUMN previous_promotion_id INTEGER
+            REFERENCES ai_model_promotions(id);
+        ALTER TABLE ai_model_promotions ADD COLUMN artifact_sha256 TEXT;
+        UPDATE ai_model_promotions SET previous_promotion_id = (
+            SELECT MAX(p.id) FROM ai_model_promotions p
+            WHERE p.market_id = ai_model_promotions.market_id
+              AND p.id < ai_model_promotions.id AND p.retired_reason = 'superseded'
+        ) WHERE action = 'promote'
+        """,
+    ),
 ]
 
 

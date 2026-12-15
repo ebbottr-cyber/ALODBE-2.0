@@ -3,28 +3,38 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: FOUNDATION V2.0.001** — temel altyapı. Sistem **yalnızca paper trading**
-> yapar; gerçek emir gönderen hiçbir kod yolu yoktur.
+> **Durum: V2.0.014 otomatik Paper yürütme adayı (paket sürümü 2.0.14).** Kaynak kodu Paper ve
+> araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
+> otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
 
-## Neler var (bu sürümde gerçekten çalışan)
+- Altı piyasa, merkezi iç risk yönetimi, ayrı para birimli Paper defteri.
+- Her piyasa için operatör onaylı otomatik Paper worker'ı: taze fiyat → strateji →
+  merkezi risk → Paper emir → SL/TP çıkışı → K/Z → Academy geri bildirimi.
+  Doğrulanmış kaynak yoksa piyasa `BLOCKED` kalır ve eksik halkayı adlandırır.
+- Binance ETRE dış worker raporu ve BEALOD gözlem/işlem altyapısı;
+  otomatik BEALOD yürütmesi için doğrulanmış işlem büyüklüğü kotasyonu bekleniyor.
+- LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma
+  adaptörleri; model aktivasyonu ve gerçek emirler kapalı.
+- Birleşik PWA terminali, Hisse Araştırma, Academy, mevcut AI Office köprüsü,
+  kaynak kontrolü ve ayrı salt okunur geçmiş veri arşivi.
+- Windows tek paket adayı: [Kurulum ve geri dönüş rehberi](docs/WINDOWS_INSTALL.md).
+  Paket ancak yeni Windows kurulum CI görevi geçtikten sonra yayımlanır.
 
-| Alan | Durum |
-|---|---|
-| FastAPI backend, tek port **8710** | Çalışıyor, testli |
-| SQLite WAL + sürümlü şema göçleri | Çalışıyor, testli |
-| 6 bağımsız piyasa motoru sözleşmesi (Binance Futures, BEALOD Solana, BIST, NASDAQ, NYSE, XETRA) | Kurallar, seanslar, sembol doğrulama testli |
-| Merkezi risk yöneticisi + global kill switch | Testli |
-| Paper trading defteri (nakit, pozisyon, gerçekleşen K/Z, komisyon) | Testli |
-| Veri kaynağı ortak arayüzü + yerel CSV adaptörü | Testli |
-| AI Academy: 8 entegrasyon sözleşmesi, model kayıt, eğitim işi servisi | Altyapı testli; **hiçbir ML adaptörü henüz uygulanmadı** |
-| Sistem sağlık API'si | Testli |
-| React + TypeScript + Vite PWA arayüzü | Derleniyor, testli |
-
-Neyin **olmadığı** için bkz. [PROJECT_PLAN.md](PROJECT_PLAN.md) → "Bilinen eksikler".
+Eski ETRE motoru korunur. FreqAI yoktur. Gerçek veri aktarımı, canlı fiyatlar,
+haber kaynağı, ofis ajanlarının doğrulanması ve otomatik Paper işlem
+aktivasyonu kurulumdan ayrı kabul adımlarıdır. Ayrıntılar için
+[PROJECT_PLAN.md](PROJECT_PLAN.md).
 
 ## Hızlı başlangıç
 
 Gereksinimler: Python 3.12, Node.js 20+.
+
+Başlatmadan önce gerçek süreç ortamında `ALODBE_ACCESS_TOKEN` ayarlanmalıdır.
+Yerel olarak `python -c "import secrets; print(secrets.token_urlsafe(32))"` ile
+rastgele anahtar oluştur; GitHub'a, sohbetlere veya URL'lere yazma. Panelde bu
+anahtarla giriş yapılır. `.env.example` yalnızca örnektir, otomatik yüklenmez.
+Backend yalnızca loopback adresinde çalışır. Mobil erişim için ayrıca yetkili
+HTTPS reverse proxy yapılandırması gerekir.
 
 ```bash
 # Backend (Linux/macOS)
@@ -64,16 +74,19 @@ GitHub Actions bunları Ubuntu ve Windows Server 2022 üzerinde çalıştırır.
 | GET | `/api/health/detailed` | Tüm alt sistemlerin gerçek durumu |
 | GET | `/api/markets`, `/api/markets/{id}` | Piyasa motorları |
 | GET/PUT | `/api/risk`, `/api/risk/limits/{market}` | Risk limitleri |
-| POST | `/api/risk/kill-switch` | Global kill switch |
+| POST | `/api/risk/kill-switch` | Kill switch: bu defterdeki tüm piyasalarda riski artıran Paper emirlerini durdurur; pozisyon azaltma/kapama serbesttir; dış ETRE worker'ını durdurmaz |
 | GET/POST | `/api/paper/accounts` | Paper hesaplar |
-| POST | `/api/paper/accounts/{id}/orders` | Paper emir (fiyat + `price_source` zorunlu) |
+| POST | `/api/paper/accounts/{id}/orders` | Paper emir (sunucu fiyatı zorunlu; istemci fiyatı isteğe bağlı beklenti) |
 | GET | `/api/paper/accounts/{id}/positions`, `/orders` | Defter |
 | GET | `/api/ai/integrations` | AI Academy entegrasyon durumu |
 | GET/POST | `/api/ai/models`, POST `/api/ai/models/{id}/train` | Model kayıt / eğitim |
 | GET | `/api/ai/jobs` | Eğitim işleri |
 | GET | `/api/data/sources` | Veri adaptörleri |
 
-Etkileşimli dokümantasyon: `http://127.0.0.1:8710/docs`.
+Anonim Swagger/OpenAPI rotaları kapalıdır. `/api/auth/verify` korumalı giriş kontrolüdür.
+`/api/health` dışında API isteklerinde `Authorization: Bearer <token>` gerekir.
+`/api/data/observations` gözlem kaynaklarının yapılandırma durumunu bildirir.
+Binance ve Solana gözlem uçları varsayılan olarak kapalı, emir yürütmeden bağımsızdır.
 
 ## Güvenlik kuralları
 
@@ -81,6 +94,7 @@ Etkileşimli dokümantasyon: `http://127.0.0.1:8710/docs`.
   `mode: "live"` içeren emir 403 döner.
 * Ücretli API kullanılmaz. Hyperliquid eklenmez.
 * API anahtarları/şifreler yalnızca git'e girmeyen `.env` dosyasında tutulur.
-* ALODBE 2.0 yalnızca kendi `var/alodbe.db` dosyasını kullanır; eski veritabanlarına dokunmaz.
+* ALODBE 2.0 kendi `var/alodbe.db` dosyasına yazar; isteğe bağlı yerel V131 arşivini salt okunur kullanır. Eski veritabanlarına yazmaz.
+* Geçmiş veri aktarımı ve piyasa ayrımı: [V131 arşiv rehberi](docs/V131_HISTORY.md).
 
 Ayrıntılı mimari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -1,0 +1,96 @@
+"""Automatic Paper workers: operator activation, start/stop, status, Academy metrics."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from alodbe.api.deps import get_engine, get_services
+from alodbe.auto import academy
+from alodbe.auto.trades import recent_trades
+from alodbe.paper.ledger import LedgerError
+from alodbe.services import Services
+
+router = APIRouter(prefix="/api/auto-paper", tags=["auto-paper"])
+Svc = Annotated[Services, Depends(get_services)]
+
+
+class ActivateBody(BaseModel):
+    account_id: int
+    confirmation: str = Field(max_length=200)
+    note: str = Field(max_length=500)
+
+
+class StopBody(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
+def _worker(services: Services, market_id: str):
+    engine = get_engine(services, market_id)
+    return services.auto.get(engine.id)
+
+
+@router.get("")
+def overview(services: Svc) -> dict:
+    return {
+        "mode": "paper",
+        "real_orders_allowed": False,
+        "workers": services.auto.status(),
+        "blockers": {m: w.automation.preflight() for m, w in services.auto.workers.items()},
+    }
+
+
+@router.get("/{market_id}")
+def detail(market_id: str, services: Svc) -> dict:
+    worker = _worker(services, market_id)
+    return {
+        "status": worker.status(),
+        "blocker": worker.automation.preflight(),
+        "events": worker.events(50),
+        "trades": recent_trades(services.db, worker.market_id),
+        "academy": academy.metrics(services.db, worker.market_id),
+    }
+
+
+@router.post("/{market_id}/activate")
+def activate(market_id: str, body: ActivateBody, services: Svc) -> dict:
+    worker = _worker(services, market_id)
+    try:
+        status = worker.activate(body.account_id, body.confirmation, body.note)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, LedgerError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {**status, "required_confirmation": worker.activation_phrase(body.account_id)}
+
+
+@router.post("/{market_id}/start")
+def start(market_id: str, services: Svc) -> dict:
+    worker = _worker(services, market_id)
+    if not worker.start():
+        raise HTTPException(status_code=409, detail="operator_activation_required")
+    return worker.status()
+
+
+@router.post("/{market_id}/stop")
+def stop(market_id: str, body: StopBody, services: Svc) -> dict:
+    return _worker(services, market_id).deactivate(body.note)
+
+
+@router.post("/{market_id}/cycle")
+def cycle(market_id: str, services: Svc) -> dict:
+    """Run one cycle now (same code path as the scheduler)."""
+    worker = _worker(services, market_id)
+    return {"cycle": worker.run_cycle(), "status": worker.status()}
+
+
+academy_router = APIRouter(prefix="/api/academy", tags=["academy"])
+
+
+@academy_router.get("/feedback")
+def feedback(services: Svc, market_id: str | None = None) -> dict:
+    if market_id is not None:
+        get_engine(services, market_id)
+    return academy.metrics(services.db, market_id)

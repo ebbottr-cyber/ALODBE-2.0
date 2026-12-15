@@ -301,3 +301,34 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   https://pypi.org/project/pyqlib/0.9.7/
 - No old service changes, no actual market-data training, no model promotion
   or real orders. FreqAI remains removed; ETRE and BEALOD stay unchanged.
+
+
+### V2.0.007-A — PyTorch and reinforcement learning research
+
+- PyTorch CPU classifier: six causal daily features, one 16-unit hidden
+  layer, 32 full-batch Adam epochs, fixed seed and one intra-op thread.
+  Normalization is fitted on training rows only, with a bounded feature
+  transform. Validation/test remain frozen and use existing baseline metrics.
+- Gymnasium long/cash environment and real Stable-Baselines3 PPO training:
+  single environment, 2,048 steps, 16/16 policy network, CPU, seed 42.
+  Observations use only completed-bar features and current position state.
+  Actions change exposure at the next observed open; mark at its close.
+  Fixed research costs: 10 bp fee, 20 bp adverse slippage per transition.
+- RL results use separate holdout portfolio metrics (return, drawdown,
+  transitions, cash and always-long reference). Diagnostic baseline gate
+  requires beating both references on validation and test. Fractional
+  all-capital exposure is a normalized research assumption, not the live
+  position-size policy. No forced final liquidation; no verified liquidity,
+  holiday calendar or corporate actions.
+- Both store numeric JSON weights and training-only scaling metadata using
+  the existing atomic artifact checksum contract; no pickle or live loader.
+  Tests check actual model score/policy reproduction and causal environment
+  accounting. All data in CI is artificial fixture data.
+- Optional CPU wheel environment in Windows/Ubuntu CI, with actual PyTorch
+  and SB3 tests required. A single training job remains enforced by the
+  database. VPS aggregate memory and long-running worker isolation still
+  require measured validation. No actual market training or execution
+  promotion; no changes to ETRE, BEALOD or old services.
+- API references: https://pytorch.org/get-started/previous-versions/,
+  https://gymnasium.farama.org/api/env/,
+  https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html.

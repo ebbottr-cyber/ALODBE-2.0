@@ -1,7 +1,7 @@
 """Causal, observation-only BEALOD SMA 3/5 research strategy.
 
 Adapted from the user's legacy solana_paper_core.py, not an execution provider.
-USD observations must never be passed to the SOL-denominated generic ledger.
+Observations never serve as execution quotes, including for new USD paper accounts.
 """
 
 from __future__ import annotations

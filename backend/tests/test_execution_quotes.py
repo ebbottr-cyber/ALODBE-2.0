@@ -78,9 +78,7 @@ def book_payload(clock):
     }
 
 
-@pytest.mark.parametrize(
-    ("side", "price", "qty"), [("buy", "101", "3"), ("sell", "100", "2")]
-)
+@pytest.mark.parametrize(("side", "price", "qty"), [("buy", "101", "3"), ("sell", "100", "2")])
 def test_binance_quote_uses_correct_book_side(clock, side, price, qty):
     provider = BinancePublicQuotes(fetch=lambda symbol: book_payload(clock))
     quote = provider.quote("BTCUSDT", side)

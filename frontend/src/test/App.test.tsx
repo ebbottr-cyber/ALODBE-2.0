@@ -73,7 +73,7 @@ describe("App", () => {
   });
 
   it("lists AI integrations with honest status", async () => {
-    mockFetch({ "/api/health/detailed": health, "/api/ai/integrations": integrations });
+    mockFetch({ "/api/health/detailed": health, "/api/ai/integrations": integrations, "/api/ai/models": [], "/api/ai/jobs": [], "/api/data/sources": [] });
     render(<App />);
     await login();
     fireEvent.click(screen.getByRole("tab", { name: "AI Academy" }));
@@ -197,6 +197,51 @@ describe("App", () => {
     expect(await screen.findByText(/Geçmiş veri simülasyonu tamamlandı/)).toBeInTheDocument();
     expect(screen.getByText("LONG_BIAS")).toBeInTheDocument();
     expect(screen.getByText(/gerçekleşmiş performans değildir/)).toBeInTheDocument();
+  });
+
+  it("registers a research model, starts training, and displays artifact verification", async () => {
+    const ready = [{ ...integrations[0], status: "ready", package_installed: true, adapter_implemented: true }];
+    const model = { id: 12, name: "BIST Research", integration: "lightgbm", market_id: "bist", version: 1, status: "registered", metrics: null };
+    const sources = [{ id: "csv_bist", name: "Local", markets: ["bist"], is_free: true, requires_network: false, state: "ready", detail: "fixture" }];
+    const scores = { accuracy: 0.6, majority_accuracy: 0.55, balanced_accuracy: 0.6, brier_loss: 0.22 };
+    const job = { id: 34, model_id: 12, status: "succeeded", dataset: { adapter_id: "csv_bist", symbol: "ABC", timeframe: "1d" }, error: null, metrics: { train_rows: 150, validation: scores, test: scores, baseline_gate: "PASS", artifact_persisted: true, execution_authorized: false } };
+    let registered = false;
+    let submitted = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const response = (data: unknown) => new Response(JSON.stringify(data));
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      if (url === "/api/health/detailed") return response(health);
+      if (url === "/api/ai/integrations") return response(ready);
+      if (url === "/api/data/sources") return response(sources);
+      if (url === "/api/ai/models" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ name: "BIST Research", integration: "lightgbm", market_id: "bist", params: {} });
+        registered = true;
+        return response(model);
+      }
+      if (url === "/api/ai/models") return response(registered ? [model] : []);
+      if (url === "/api/ai/models/12/train" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ adapter_id: "csv_bist", symbol: "ABC", timeframe: "1d" });
+        submitted = true;
+        return response(job);
+      }
+      if (url === "/api/ai/jobs") return response(submitted ? [job] : []);
+      if (url === "/api/ai/jobs/34/artifact") return response({ job_id: 34, model_id: 12, format: "lightgbm_native_text_v1", sha256: "fixture", byte_count: 123, integrity_verified: true, execution_authorized: false });
+      return new Response(null, { status: 404 });
+    }));
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "AI Academy" }));
+    fireEvent.change(await screen.findByLabelText("Model adı"), { target: { value: "BIST Research" } });
+    fireEvent.click(screen.getByRole("button", { name: "Model sürümü oluştur" }));
+    await screen.findByRole("option", { name: "BIST Research v1 · bist · lightgbm" });
+    fireEvent.change(screen.getByLabelText("Eğitim enstrümanı"), { target: { value: "ABC" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Araştırma eğitimini başlat" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Araştırma eğitimini başlat" }));
+    expect(await screen.findByText("Görev #34 · ABC")).toBeInTheDocument();
+    expect(screen.getByText("PASS")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Model kaydını doğrula" }));
+    expect(await screen.findByText("Bütünlük: Doğrulandı · 123 bayt")).toBeInTheDocument();
+    expect(screen.getByText(/Araştırma sonucu; işlem yetkisi yok/)).toBeInTheDocument();
   });
 
 });

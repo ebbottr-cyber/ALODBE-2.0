@@ -28,6 +28,7 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = DEFAULT_PORT
     log_level: str = "INFO"
+    access_token: str | None = field(default=None, repr=False)
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "var")
     db_filename: str = "alodbe.db"
     frontend_dist: Path = field(default_factory=lambda: REPO_ROOT / "frontend" / "dist")
@@ -50,6 +51,7 @@ class Settings:
             host=os.environ.get("ALODBE_HOST", base.host),
             port=int(os.environ.get("ALODBE_PORT", base.port)),
             log_level=os.environ.get("ALODBE_LOG_LEVEL", base.log_level),
+            access_token=os.environ.get("ALODBE_ACCESS_TOKEN"),
             data_dir=Path(data_dir) if data_dir else base.data_dir,
             db_filename=os.environ.get("ALODBE_DB_FILENAME", base.db_filename),
             frontend_dist=Path(dist) if dist else base.frontend_dist,

@@ -291,3 +291,50 @@ export interface OfficeSnapshot {
   training_job_counts: { queued: number; running: number; succeeded: number; failed: number };
   office_health: OfficeHealth;
 }
+
+export interface TerminalCurrencyTotal {
+  currency: string;
+  initial_cash: string;
+  cash: string;
+  equity: string;
+  net_pnl_last_fill: string;
+  open_positions: number;
+}
+export interface TerminalOverview {
+  observed_at: string;
+  trading_mode: "paper";
+  real_orders_allowed: false;
+  internal_kill_switch_active: boolean;
+  external_etre_risk_linked: false;
+  portfolio: {
+    scope: "internal_paper_only";
+    marking: "last_fill_price_not_live";
+    totals_by_currency: TerminalCurrencyTotal[];
+    accounts: (TerminalCurrencyTotal & { id: number; name: string; market_id: string })[];
+    positions: {
+      account_id: number; market_id: string; currency: string; symbol: string;
+      quantity: string; avg_price: string; last_fill_price: string;
+      unrealized_pnl_last_fill: string; updated_at: string;
+    }[];
+    position_count: number;
+    positions_truncated: boolean;
+    daily_equity_change: null;
+  };
+  markets: { id: string; name: string; state: string; session_open_now: boolean; execution_quote_configured: boolean }[];
+  etre: EtreStatus;
+  bealod: BealodShadowStatus;
+  academy: {
+    integrations: { id: string; status: string }[];
+    jobs: { queued: number; running: number; succeeded: number; failed: number };
+    model_execution_authorized: false;
+  };
+  office: OfficeHealth;
+  news: {
+    status: "not_configured" | "invalid" | "stale" | "local_snapshot";
+    source: string | null;
+    updated_at: string | null;
+    publisher_verified: false;
+    network_used: false;
+    items: { title: string; url: string; publisher: string; published_at: string }[];
+  };
+}

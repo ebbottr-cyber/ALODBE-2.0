@@ -192,6 +192,40 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX idx_ai_artifacts_model ON ai_research_artifacts(model_id);
         """,
     ),
+    (
+        6,
+        """
+        ALTER TABLE paper_positions ADD COLUMN marked_at TEXT;
+        ALTER TABLE paper_positions ADD COLUMN mark_source TEXT;
+        ALTER TABLE paper_accounts ADD COLUMN peak_equity TEXT;
+        CREATE TABLE paper_daily_equity (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            local_date TEXT NOT NULL,
+            start_equity TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, local_date)
+        )
+        """,
+    ),
+    (
+        7,
+        """
+        CREATE TABLE ai_model_promotions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            model_id INTEGER NOT NULL REFERENCES ai_models(id),
+            job_id INTEGER NOT NULL REFERENCES ai_training_jobs(id),
+            gate TEXT NOT NULL,
+            operator_note TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('promote','rollback_restore')),
+            promoted_at TEXT NOT NULL,
+            retired_at TEXT,
+            retired_reason TEXT CHECK (retired_reason IN ('superseded','rolled_back'))
+        );
+        CREATE UNIQUE INDEX idx_one_champion_per_market
+            ON ai_model_promotions(market_id) WHERE retired_at IS NULL
+        """,
+    ),
 ]
 
 

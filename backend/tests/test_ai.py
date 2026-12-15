@@ -104,9 +104,20 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
         assert job["metrics"] == {"rows": 2, "mean_close": 3.0}
         assert svc.models.get(m["id"])["status"] == "trained"
 
-        with pytest.raises(ValueError, match="dataset_market_mismatch"):
+        trained_metrics = svc.models.get(m["id"])["metrics"]
+        # A trained model is kept intact: retraining it in place is refused.
+        with pytest.raises(ValueError, match="model_not_trainable_register_new_version"):
             svc.training.submit(
                 m["id"],
+                {"adapter_id": "csv_nasdaq", "symbol": "AAPL", "timeframe": "1d"},
+                run_inline=True,
+            )
+        assert svc.models.get(m["id"])["metrics"] == trained_metrics
+        m2 = svc.models.register("mean", "test-mean", "nasdaq", {})
+        assert m2["version"] == m["version"] + 1
+        with pytest.raises(ValueError, match="dataset_market_mismatch"):
+            svc.training.submit(
+                m2["id"],
                 {"adapter_id": "v131_nyse", "symbol": "AAPL", "timeframe": "1d"},
                 run_inline=True,
             )
@@ -123,11 +134,14 @@ def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
         assert svc.models.get(bad["id"])["metrics"] is None
 
         missing = svc.training.submit(
-            m["id"],
+            m2["id"],
             {"adapter_id": "csv_nasdaq", "symbol": "MSFT", "timeframe": "1d"},
             run_inline=True,
         )
         assert svc.training.get_job(missing["id"])["status"] == "failed"
+        # The failed new version did not touch the previously trained version.
+        assert svc.models.get(m["id"])["status"] == "trained"
+        assert svc.models.get(m["id"])["metrics"] == trained_metrics
     finally:
         svc.close()
 
@@ -202,8 +216,11 @@ def test_training_owns_shared_lease_until_background_work_finishes(settings, clo
         assert started.wait(5)
         with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
             svc.research_gate.acquire("simulation")
-        with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
+        with pytest.raises(ValueError, match="model_not_trainable_register_new_version"):
             svc.training.submit(model["id"], dataset)
+        other = svc.models.register("lease-test", "test-mean", "nasdaq", {})
+        with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
+            svc.training.submit(other["id"], dataset)
         assert len(svc.training.list_jobs()) == 1
     finally:
         finish.set()

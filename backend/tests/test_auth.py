@@ -53,3 +53,21 @@ def test_public_liveness_and_protected_routes(settings, services):
 
 def test_token_not_in_settings_repr(settings):
     assert settings.access_token not in repr(settings)
+
+
+def test_security_headers_on_api_errors_and_health(client):
+    from fastapi.testclient import TestClient
+
+    from alodbe.core.headers import CSP
+
+    anonymous = TestClient(client.app)
+    for response in (
+        anonymous.get("/api/dashboard"),  # 401 from the auth layer
+        anonymous.get("/api/health"),
+        client.get("/api/dashboard"),
+    ):
+        assert response.headers["content-security-policy"] == CSP
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in CSP and "unsafe-inline" not in CSP

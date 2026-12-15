@@ -5,10 +5,12 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
+from alodbe.core.isolated import WorkerLimits
 from alodbe.core.resources import ResearchGate
 from alodbe.data.binance_quotes import BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
@@ -44,6 +46,7 @@ class Services:
     integrations: IntegrationRegistry
     models: ModelRegistry
     training: TrainingService
+    promotions: PromotionService
     research_gate: ResearchGate
     office: DecisionSupportBridge
     started_monotonic: float = field(default_factory=time.monotonic)
@@ -97,7 +100,17 @@ def build_services(
     ledger = PaperLedger(db, risk, clock)
     integrations = integrations or IntegrationRegistry()
     models = ModelRegistry(db, integrations, clock)
-    training = TrainingService(db, models, integrations, data_sources, clock, research_gate=gate)
+    training = TrainingService(
+        db,
+        models,
+        integrations,
+        data_sources,
+        clock,
+        research_gate=gate,
+        limits=WorkerLimits(settings.training_timeout_seconds, settings.training_max_rss_mib),
+    )
+    # A previous process cannot still be training: release its stale queue lock.
+    training.recover_interrupted()
     return Services(
         settings=settings,
         clock=clock,
@@ -115,6 +128,7 @@ def build_services(
         integrations=integrations,
         models=models,
         training=training,
+        promotions=PromotionService(db, models, training, clock),
         research_gate=gate,
         office=office,
     )

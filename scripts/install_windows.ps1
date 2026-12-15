@@ -1,4 +1,5 @@
 # Run only from an extracted, commit-bound package. Windows PowerShell 5.1+.
+# Every market-data source starts OFF unless the operator approves it here.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)]
@@ -9,7 +10,15 @@ param(
     [ValidateRange(1024,65535)][int]$Port = 8710,
     [ValidateSet('core','full')][string]$Profile = 'full',
     [string]$LegacyV131,
-    [string]$EtreStatusFile
+    [string]$EtreStatusFile,
+    [switch]$ApproveBinanceObservations,
+    [switch]$ApproveSolanaObservations,
+    [switch]$BealodAutoScan,
+    [string]$BealodWatchlist,
+    [ValidateRange(1024,65535)][int]$OfficeHealthPort = 0,
+    [string]$OfficeCaFile,
+    # Prompts for the AI Office read token; it is stored with DPAPI, never on a command line.
+    [switch]$OfficeReadToken
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -19,5 +28,22 @@ $argv = @('-I','-B',$entry,'install','--root',$InstallRoot,'--commit',$Commit,
     '--port',[string]$Port,'--profile',$Profile)
 if ($LegacyV131) { $argv += @('--legacy-v131',$LegacyV131) }
 if ($EtreStatusFile) { $argv += @('--etre-status-file',$EtreStatusFile) }
-& $Python @argv
+if ($ApproveBinanceObservations) { $argv += '--approve-binance-observations' }
+if ($ApproveSolanaObservations) { $argv += '--approve-solana-observations' }
+if ($BealodAutoScan) { $argv += '--bealod-auto-scan' }
+if ($BealodWatchlist) { $argv += @('--bealod-watchlist',$BealodWatchlist) }
+if ($OfficeHealthPort -ne 0) { $argv += @('--office-health-port',[string]$OfficeHealthPort) }
+if ($OfficeCaFile) { $argv += @('--office-ca-file',$OfficeCaFile) }
+if ($OfficeReadToken) {
+    $argv += '--office-read-token-stdin'
+    $secure = Read-Host -AsSecureString 'AI Office read token'
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) | & $Python @argv
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+} else {
+    & $Python @argv
+}
 if ($LASTEXITCODE -ne 0) { throw "ALODBE_INSTALL_FAILED_EXIT_$LASTEXITCODE" }

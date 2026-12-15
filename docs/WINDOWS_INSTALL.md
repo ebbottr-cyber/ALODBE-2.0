@@ -1,4 +1,4 @@
-# Windows Server 2022 — V2.0.012 isolated deployment candidate
+# Windows Server 2022 — V2.0.013 isolated deployment candidate
 
 This is a fresh Paper/research terminal deployment, not a migration of active
 bots. Do not stop, replace or delete existing Cyberbot, ETRE or Minimal AI
@@ -13,12 +13,13 @@ and uploads it only after the full-profile Windows installation test passes.
 - Default loopback port 8710 must be free. Choose an explicit unused port for
   parallel validation if the old service owns 8710. The installer never frees
   a port by terminating a process or modifying a scheduled task.
-- Internet access to PyPI and the official CPU PyTorch wheel index. The ZIP
-  includes the built frontend, not the Python wheels; Node is not needed on
-  the VPS. Package dependencies are not all pinned to exact versions.
+- Internet access to PyPI. The full profile installs every package from
+  `backend/requirements/windows-py312-full.lock` with exact versions and
+  `pip --require-hashes` (217 packages; CPU PyTorch 2.10.0 from PyPI). All are
+  wheels except `gym` 0.26.2 (required by pyqlib), which is built from source.
+  The ZIP includes the built frontend; Node is not needed on the VPS.
 - Conservative free-disk preflight: 12 GiB for full profile, 2 GiB for core,
-  plus twice the legacy database and WAL size when importing. Actual download
-  and installed sizes can vary.
+  plus twice the legacy database and WAL size when importing.
 - The archive hash and commit come from the successful CI run. Verify them
   independently before extracting. A hash/manifest detects corruption, not
   publisher authenticity; this is not a digitally signed installer.
@@ -28,68 +29,119 @@ and uploads it only after the full-profile Windows installation test passes.
 Download the artifact from the successful Windows deployment package job,
 extract its inner ALODBE-2.0-Windows.zip to a fresh staging directory, and
 check the ZIP SHA-256 against ALODBE-2.0-Windows.sha256. Set the expected commit
-to the value in ALODBE-2.0-Windows.commit.
+to the value in ALODBE-2.0-Windows.commit. From the staging directory:
 
 ```powershell
-$commit = '<exact 64-character CI commit>'
-& .\scripts\install_windows.ps1 -Commit $commit -InstallRoot 'C:\ALODBE-2.0' -Profile full
+& .\scripts\install_windows.ps1 -Commit '<exact 64-character CI commit>' -InstallRoot 'C:\ALODBE-2.0' -Port 8710 -Profile full
 ```
 
-The optional full profile installs all seven research/simulation libraries
-in a fresh private venv, CPU PyTorch only. Profile core installs the core
-runtime; no claim of installed research libraries is made. There is no
-automatic fallback from failed full installation to core.
+Every data source starts **off**. Operator-approved options (all optional):
 
-To copy the previously collected V131 data, add an explicit source:
+| Option | Effect |
+|---|---|
+| `-ApproveBinanceObservations` | Public Binance bookTicker reads (no key, no orders) |
+| `-ApproveSolanaObservations` | Public DEX Screener reads (no key, no wallet) |
+| `-BealodWatchlist 'mint1,mint2'` | BEALOD watch list (needs Solana approval) |
+| `-BealodAutoScan` | Background BEALOD observation scan (needs approval + watchlist) |
+| `-OfficeHealthPort 8443 -OfficeCaFile 'C:\...\ca.pem'` | Existing AI Office HTTPS loopback health probe |
+| `-OfficeReadToken` | Prompts (hidden input) for the AI Office read token; stored with DPAPI only |
+| `-LegacyV131 '<path>'` | Copy the V131 history database (see below) |
+| `-EtreStatusFile '<path>'` | Read-only ETRE status report |
+
+The AI Office token is read from a hidden prompt, piped over stdin, stored in
+`secrets\office_read.dpapi` (current-user DPAPI) and never written to a command
+line, `operator-config.json`, logs or the receipt. It must differ from the
+operator token. Office access is limited to `GET /api/office/snapshot`.
+
+The full profile installs all seven research/simulation libraries in a fresh
+private venv. Profile core installs the core runtime only. There is no
+automatic fallback from a failed full installation to core.
+
+### V131 history
+
+`-LegacyV131` copies the source database (and its WAL) **as bytes**, verifies
+the copy is stable (hashes before/after; retried, then refused if a writer keeps
+changing it), runs `quick_check` on the private copy and publishes
+`var\history\v131.sqlite3` without overwriting. The source is never opened by
+SQLite, so no `-shm`/`-journal` file is created next to it. A report with the
+source hashes and directory listing before and after, rows per market/venue,
+the market mapping and the duplicate-row count is written to
+`var\history\v131.report.json` and printed. This is not a transfer of old
+accounts or positions.
+
+## Read-only verification after install
 
 ```powershell
--LegacyV131 'C:\CyberbotDailyState\v61-paper-isolated\bulk-market-data-v131.sqlite3'
+& 'C:\ALODBE-2.0\scripts\verify_windows.ps1'
 ```
 
-A read-only SQLite backup into the new var/history/v131.sqlite3 is created
-and checked by the existing archive adapter. This is not a transfer of old
-accounts or positions. If the actual legacy schema differs, installation
-fails closed. Opening a WAL source read-only can still interact with SQLite
-shared-memory sidecars; source tables are not updated. Archive coverage and
-permission, adjusted price basis, and training suitability require their own
-checks. Only specify -EtreStatusFile after confirming the existing ETRE
-status report path. It is read-only and does not start or link ETRE risk.
+Writes nothing and starts nothing. Checks the manifest hashes, the receipt
+(`real_orders_allowed: false`), the DPAPI operator token, `operator-config.json`,
+`pip check`, and (full profile) imports of all research libraries with CPU-only
+torch. If the backend is running it also checks that anonymous API calls get
+401, the database identity and `real_orders_allowed: false`. Ends with
+`VERIFY_PASS`.
+
+## Change approved sources later
+
+Stop the backend, then (switches left out are turned off):
+
+```powershell
+& 'C:\ALODBE-2.0\scripts\configure_windows.ps1' -ApproveSolanaObservations -BealodWatchlist '<mint>' -KeepOfficeReadToken -OfficeHealthPort 8443 -OfficeCaFile '<ca.pem>'
+```
 
 ## Start and stop
 
 A successful installation leaves install-receipt.json with READY and a
-stopped smoke-test backend. Obtain the operator credential locally, privately:
+stopped smoke-test backend (the smoke test always runs with every source off).
+Obtain the operator credential locally, privately:
 
 ```powershell
 & 'C:\ALODBE-2.0\scripts\start_windows.ps1' -ShowToken
 ```
 
-Do not copy the credential into chat, GitHub, logs or URLs. The secret file
-uses current-user Windows DPAPI; use the same Windows user to start the
-backend. Start manually:
+Do not copy the credential into chat, GitHub, logs or URLs. Start manually:
 
 ```powershell
 & 'C:\ALODBE-2.0\scripts\start_windows.ps1'
 ```
 
-Open the local panel at http://127.0.0.1:8710 (or chosen port). Ctrl+C stops
-this foreground server. There is no automatic startup task, external listener,
-firewall rule, reverse proxy, or remote mobile access change. Remote HTTPS/PWA
-access needs a separate authorized proxy configuration.
+Open http://127.0.0.1:8710 (or the chosen port). Ctrl+C stops this foreground
+server. There is no automatic startup task, external listener, firewall rule,
+reverse proxy, or remote mobile access change. After a reboot the backend is
+not running until started again; interrupted training jobs are marked
+`interrupted_by_restart` at the next start.
+
+## Resource limits on the VPS
+
+Research work (training, simulation, large data-quality scans) runs one at a
+time and is admitted only when measured free RAM is at least
+`ALODBE_RESEARCH_MIN_RAM_MIB` (2048) and used RAM is below 85 %. Training runs in
+a child process killed at `ALODBE_TRAINING_MAX_RSS_MIB` (4096 MiB peak) or
+`ALODBE_TRAINING_TIMEOUT_S` (3600 s), and stopped if free RAM falls below half
+the admission minimum. These are measured on the VPS at run time; RAM is not
+assumed. The AI Office's 8 GB is not reserved by ALODBE — the admission gate
+only refuses new work when the host is short of memory.
 
 ## Failure and rollback
 
 An occupied port, wrong commit, missing/corrupted package file, existing
-installation root, failed dependency installation, incompatible V131 schema,
-or failed authenticated HTTP smoke test blocks installation. A failed newly
-created directory is preserved for diagnosis; never rerun over it. Select a
-different new directory after reviewing the failure. Do not delete legacy
-directories. Stop the new foreground process to revert to the previous
-services, which were not changed. A successful install does not activate any
-automatic paper strategy, market-data source, or live order path.
+installation root, failed dependency installation, invalid operator option,
+incompatible V131 schema, or failed authenticated HTTP smoke test blocks
+installation. A failed newly created directory is preserved for diagnosis;
+never rerun over it.
 
-The CI smoke uses a disposable database, artificial historical fixture and
-a temporary port. VPS RAM measurements, sustained load, real V131 data,
-ETRE runtime identity/reconciliation, BEALOD size quotes and worker scheduling,
-equity execution providers, actual historical training, office agents,
-live valuation and automatic news remain deployment acceptance blockers.
+Rollback (nothing else was changed, so this restores the previous state):
+
+1. Stop the new foreground backend (Ctrl+C in its window).
+2. Optionally rename the new directory, e.g.
+   `Rename-Item 'C:\ALODBE-2.0' 'C:\ALODBE-2.0.rolled-back'`.
+3. Old services, ports, scheduled tasks and databases were never modified;
+   nothing has to be restored. Do not delete legacy directories.
+
+A successful install does not activate any automatic paper strategy or live
+order path. Per-market automatic Paper status and its blockers are shown on the
+home page. Remaining deployment acceptance blockers: VPS RAM measurements under
+load, real V131 data, ETRE runtime identity/central-risk link, BEALOD size
+quotes and worker scheduling, equity execution quote providers, actual
+historical training, AI Office agents, streaming valuation and news.

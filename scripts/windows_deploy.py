@@ -24,7 +24,101 @@ SOURCE = Path(__file__).resolve().parent.parent
 SCHEMA = "alodbe.windows_release.v1"
 RUNTIME = "install-receipt.json"
 FULL_EXTRAS = "ai-lightgbm,ai-river,ai-qlib,ai-torch,ai-rl,ai-vectorbt,ai-nautilus"
+FULL_LOCK = "backend/requirements/windows-py312-full.lock"
 GIB = 1024**3
+OPERATOR_SCHEMA = "alodbe.operator_config.v1"
+OPERATOR_FILE = "operator-config.json"
+OFFICE_SECRET = "office_read.dpapi"
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
+MINT_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
+
+
+def operator_config(
+    *,
+    app_port: int,
+    binance_observations: bool = False,
+    solana_observations: bool = False,
+    bealod_auto_scan: bool = False,
+    bealod_watchlist: str | list[str] | None = None,
+    office_health_port: int | None = None,
+    office_ca_file: str | None = None,
+    office_read_token: bool = False,
+) -> dict:
+    """Operator-approved runtime choices. Everything defaults to off.
+
+    Observations are public read-only market data requests (no keys, no orders).
+    BEALOD auto-scan additionally needs Solana observations and an explicit watchlist.
+    """
+    if isinstance(bealod_watchlist, str):
+        bealod_watchlist = [m.strip() for m in bealod_watchlist.split(",") if m.strip()]
+    watchlist = list(bealod_watchlist or [])
+    if len(watchlist) > 50 or len(set(watchlist)) != len(watchlist):
+        raise ValueError("BEALOD_WATCHLIST_INVALID")
+    if not all(MINT_RE.fullmatch(m) for m in watchlist):
+        raise ValueError("BEALOD_WATCHLIST_INVALID")
+    if bealod_auto_scan and not (solana_observations and watchlist):
+        raise ValueError("BEALOD_AUTO_SCAN_REQUIRES_SOLANA_APPROVAL_AND_WATCHLIST")
+    if watchlist and not solana_observations:
+        raise ValueError("BEALOD_WATCHLIST_REQUIRES_SOLANA_APPROVAL")
+    office_ca = None
+    if office_health_port is not None:
+        if not 1024 <= office_health_port <= 65535 or office_health_port == app_port:
+            raise ValueError("OFFICE_PORT_INVALID")
+        if not office_ca_file:
+            raise ValueError("OFFICE_CA_FILE_REQUIRED")
+        office_ca = Path(office_ca_file).resolve(strict=True)
+        no_reparse(office_ca)
+        if not office_ca.is_file() or office_ca.stat().st_size > 256 * 1024:
+            raise ValueError("OFFICE_CA_FILE_INVALID")
+    elif office_ca_file:
+        raise ValueError("OFFICE_PORT_REQUIRED_WITH_CA_FILE")
+    return {
+        "schema": OPERATOR_SCHEMA,
+        "binance_observations_approved": bool(binance_observations),
+        "solana_observations_approved": bool(solana_observations),
+        "bealod_auto_scan": bool(bealod_auto_scan),
+        "bealod_watchlist": watchlist,
+        "office_health_port": office_health_port,
+        "office_ca_file": str(office_ca) if office_ca else None,
+        "office_read_token_configured": bool(office_read_token),
+        "real_orders_allowed": False,
+    }
+
+
+def validate_operator(raw: dict, app_port: int) -> dict:
+    if raw.get("schema") != OPERATOR_SCHEMA or raw.get("real_orders_allowed") is not False:
+        raise ValueError("OPERATOR_CONFIG_INVALID")
+    checked = operator_config(
+        app_port=app_port,
+        binance_observations=raw["binance_observations_approved"] is True,
+        solana_observations=raw["solana_observations_approved"] is True,
+        bealod_auto_scan=raw["bealod_auto_scan"] is True,
+        bealod_watchlist=raw["bealod_watchlist"],
+        office_health_port=raw["office_health_port"],
+        office_ca_file=raw["office_ca_file"],
+        office_read_token=raw["office_read_token_configured"] is True,
+    )
+    if checked != raw:
+        raise ValueError("OPERATOR_CONFIG_INVALID")
+    return checked
+
+
+def read_token_from_stdin() -> str:
+    """One line from stdin (piped by the PowerShell wrapper); never from argv."""
+    value = sys.stdin.readline().strip()
+    if not TOKEN_RE.fullmatch(value):
+        raise ValueError("OFFICE_READ_TOKEN_FORMAT_INVALID")
+    return value
+
+
+def write_operator(root: Path, config: dict) -> None:
+    target = root / OPERATOR_FILE
+    temp = root / (OPERATOR_FILE + ".new")
+    no_reparse(target)
+    no_reparse(temp)
+    with temp.open("x", encoding="utf-8") as stream:
+        json.dump(config, stream, indent=2)
+    os.replace(temp, target)
 
 
 def require_windows() -> None:
@@ -92,7 +186,10 @@ def verified_manifest(root: Path, expected: str | None = None) -> dict:
         no_reparse(source)
         if not source.is_file() or sha256(source) != digest:
             raise ValueError(f"PACKAGE_FILE_HASH_MISMATCH: {name}")
-    for name in ("backend/pyproject.toml", "frontend/dist/index.html", "scripts/windows_deploy.py"):
+    for name in (
+        "backend/pyproject.toml", "frontend/dist/index.html", "scripts/windows_deploy.py",
+        FULL_LOCK,
+    ):
         if name not in files:
             raise ValueError("PACKAGE_REQUIRED_FILE_MISSING")
     return manifest
@@ -150,8 +247,16 @@ def run_command(args: list[str], root: Path, *, timeout: int = 1800) -> None:
     subprocess.run(args, cwd=root, env=env, check=True, timeout=timeout)
 
 
-def runtime_env(root: Path, receipt: dict, token: str) -> dict[str, str]:
+def runtime_env(
+    root: Path,
+    receipt: dict,
+    token: str,
+    operator: dict | None = None,
+    office_token: str | None = None,
+) -> dict[str, str]:
+    """Backend environment. ``operator=None`` (install smoke test) keeps every source off."""
     env = child_env()
+    approved = operator or {}
     env.update(
         ALODBE_HOST="127.0.0.1",
         ALODBE_PORT=str(receipt["port"]),
@@ -160,14 +265,29 @@ def runtime_env(root: Path, receipt: dict, token: str) -> dict[str, str]:
         ALODBE_DB_FILENAME="alodbe.db",
         ALODBE_FRONTEND_DIST=str(root / "frontend" / "dist"),
         ALODBE_LIVE_TRADING="false",
-        ALODBE_BINANCE_OBSERVATIONS_APPROVED="false",
-        ALODBE_SOLANA_OBSERVATIONS_APPROVED="false",
-        ALODBE_BEALOD_AUTO_SCAN="false",
+        ALODBE_BINANCE_OBSERVATIONS_APPROVED=str(
+            approved.get("binance_observations_approved") is True
+        ).lower(),
+        ALODBE_SOLANA_OBSERVATIONS_APPROVED=str(
+            approved.get("solana_observations_approved") is True
+        ).lower(),
+        ALODBE_BEALOD_AUTO_SCAN=str(approved.get("bealod_auto_scan") is True).lower(),
         OMP_NUM_THREADS="1",
         OPENBLAS_NUM_THREADS="1",
         MKL_NUM_THREADS="1",
         NUMBA_NUM_THREADS="1",
     )
+    if approved.get("bealod_watchlist"):
+        env["ALODBE_BEALOD_WATCHLIST"] = ",".join(approved["bealod_watchlist"])
+    if approved.get("office_health_port"):
+        env["ALODBE_OFFICE_HEALTH_PORT"] = str(approved["office_health_port"])
+        env["ALODBE_OFFICE_CA_FILE"] = approved["office_ca_file"]
+    if approved.get("office_read_token_configured"):
+        if office_token is None or not TOKEN_RE.fullmatch(office_token):
+            raise ValueError("OFFICE_READ_TOKEN_MISSING")
+        if office_token == token:
+            raise ValueError("OFFICE_TOKEN_MUST_DIFFER_FROM_OPERATOR_TOKEN")
+        env["ALODBE_OFFICE_READ_TOKEN"] = office_token
     if receipt.get("etre_status_file"):
         env["ALODBE_ETRE_STATUS_FILE"] = receipt["etre_status_file"]
     return env
@@ -287,6 +407,17 @@ def install(args: argparse.Namespace) -> None:
         etre = Path(args.etre_status_file).resolve(strict=True)
         if not etre.is_file():
             raise ValueError("ETRE_STATUS_NOT_FILE")
+    operator = operator_config(
+        app_port=args.port,
+        binance_observations=args.approve_binance_observations,
+        solana_observations=args.approve_solana_observations,
+        bealod_auto_scan=args.bealod_auto_scan,
+        bealod_watchlist=args.bealod_watchlist,
+        office_health_port=args.office_health_port,
+        office_ca_file=args.office_ca_file,
+        office_read_token=args.office_read_token_stdin,
+    )
+    office_token = read_token_from_stdin() if args.office_read_token_stdin else None
     required = (12 if args.profile == "full" else 2) * GIB
     if legacy:
         wal = Path(str(legacy) + "-wal")
@@ -311,18 +442,39 @@ def install(args: argparse.Namespace) -> None:
             stream.write(dpapi(token.encode("ascii"), protect=True))
         if dpapi(secret_file.read_bytes(), protect=False).decode("ascii") != token:
             raise RuntimeError("TOKEN_STORAGE_VERIFICATION_FAILED")
+        if office_token is not None:
+            if office_token == token:
+                raise ValueError("OFFICE_TOKEN_MUST_DIFFER_FROM_OPERATOR_TOKEN")
+            office_file = root / "secrets" / OFFICE_SECRET
+            with office_file.open("xb") as stream:
+                stream.write(dpapi(office_token.encode("ascii"), protect=True))
+            if dpapi(office_file.read_bytes(), protect=False).decode("ascii") != office_token:
+                raise RuntimeError("OFFICE_TOKEN_STORAGE_VERIFICATION_FAILED")
+            office_token = None
+        write_operator(root, operator)
 
         venv.EnvBuilder(with_pip=True, clear=False).create(root / ".venv")
         py = str(python_path(root))
         pip = [py, "-I", "-m", "pip", "install"]
         if args.profile == "full":
+            # Exact, hash-checked pins for every package of the combined research profile.
             run_command(
-                pip + ["--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.10.0"], root
+                pip
+                + [
+                    "--index-url", "https://pypi.org/simple", "--require-hashes",
+                    "--only-binary", ":all:", "--no-binary", "gym",
+                    "-r", str(root.joinpath(*PurePosixPath(FULL_LOCK).parts)),
+                ],
+                root,
+                timeout=3600,
             )
             project = str(root / "backend") + "[" + FULL_EXTRAS + "]"
+            run_command(
+                pip + ["--index-url", "https://pypi.org/simple", "--no-deps", "-e", project], root
+            )
         else:
             project = str(root / "backend")
-        run_command(pip + ["--index-url", "https://pypi.org/simple", "-e", project], root)
+            run_command(pip + ["--index-url", "https://pypi.org/simple", "-e", project], root)
         run_command([py, "-I", "-m", "pip", "check"], root)
         if args.profile == "full":
             run_command(
@@ -348,6 +500,7 @@ def install(args: argparse.Namespace) -> None:
             "port": args.port,
             "legacy_snapshot_created": legacy is not None,
             "etre_status_file": str(etre) if etre else None,
+            "operator_config": OPERATOR_FILE,
             "real_orders_allowed": False,
             "auto_start": False,
             "state": "READY",
@@ -356,6 +509,7 @@ def install(args: argparse.Namespace) -> None:
         with (root / RUNTIME).open("x", encoding="utf-8") as stream:
             json.dump(receipt, stream, indent=2)
         print("INSTALL_SMOKE_PASS")
+        print("OPERATOR_CONFIG:", json.dumps(operator, sort_keys=True))
         print("LOCAL_PANEL:", f"http://127.0.0.1:{args.port}")
         print("START_MANUALLY:", root / "scripts" / "start_windows.ps1")
     except BaseException:
@@ -385,9 +539,101 @@ def load_install() -> tuple[Path, dict, str]:
         no_reparse(path)
     raw = (root / "secrets" / "operator.dpapi").read_bytes()
     token = dpapi(raw, protect=False).decode("ascii")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+    if not TOKEN_RE.fullmatch(token):
         raise ValueError("INSTALL_TOKEN_INVALID")
     return root, receipt, token
+
+
+def load_operator(root: Path, receipt: dict) -> tuple[dict, str | None]:
+    path = root / OPERATOR_FILE
+    no_reparse(path)
+    if not path.exists():  # installs made before the operator file existed: all off
+        return operator_config(app_port=receipt["port"]), None
+    operator = validate_operator(json.loads(path.read_text(encoding="utf-8")), receipt["port"])
+    office_token = None
+    if operator["office_read_token_configured"]:
+        secret = root / "secrets" / OFFICE_SECRET
+        no_reparse(secret)
+        office_token = dpapi(secret.read_bytes(), protect=False).decode("ascii")
+    return operator, office_token
+
+
+def configure(args: argparse.Namespace) -> None:
+    """Change operator choices of an existing install while its backend is stopped."""
+    root, receipt, token = load_install()
+    check_port(receipt["port"])
+    operator = operator_config(
+        app_port=receipt["port"],
+        binance_observations=args.approve_binance_observations,
+        solana_observations=args.approve_solana_observations,
+        bealod_auto_scan=args.bealod_auto_scan,
+        bealod_watchlist=args.bealod_watchlist,
+        office_health_port=args.office_health_port,
+        office_ca_file=args.office_ca_file,
+        office_read_token=args.office_read_token_stdin or args.keep_office_read_token,
+    )
+    secret = root / "secrets" / OFFICE_SECRET
+    no_reparse(secret)
+    if args.office_read_token_stdin:
+        office_token = read_token_from_stdin()
+        if office_token == token:
+            raise ValueError("OFFICE_TOKEN_MUST_DIFFER_FROM_OPERATOR_TOKEN")
+        temp = secret.with_name(OFFICE_SECRET + ".new")
+        with temp.open("xb") as stream:
+            stream.write(dpapi(office_token.encode("ascii"), protect=True))
+        os.replace(temp, secret)
+    elif args.keep_office_read_token and not secret.is_file():
+        raise ValueError("NO_STORED_OFFICE_READ_TOKEN")
+    elif not args.keep_office_read_token and secret.exists():
+        secret.unlink()
+    write_operator(root, operator)
+    print("OPERATOR_CONFIG:", json.dumps(operator, sort_keys=True))
+
+
+def verify() -> None:
+    """Read-only post-install check: files, receipt, secrets, packages, running backend."""
+    root, receipt, token = load_install()  # manifest hashes, receipt, DPAPI token
+    operator, office_token = load_operator(root, receipt)
+    office_token = None
+    py = str(python_path(root))
+    env = child_env()
+    env.update(PYTHONDONTWRITEBYTECODE="1", PIP_NO_INPUT="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+    subprocess.run([py, "-I", "-B", "-m", "pip", "check"], env=env, check=True, timeout=300)
+    if receipt["profile"] == "full":
+        subprocess.run(
+            [py, "-I", "-B", "-c",
+             "import lightgbm,river,qlib,torch,gymnasium,stable_baselines3,"
+             "vectorbt,nautilus_trader; assert torch.version.cuda is None"],
+            env=env, check=True, timeout=300,
+        )
+    report = {
+        "commit": receipt["commit"],
+        "profile": receipt["profile"],
+        "package_hashes_verified": True,
+        "operator_token_dpapi_readable": True,
+        "operator_config": operator,
+        "real_orders_allowed": False,
+    }
+    try:
+        running = request(receipt["port"], "/api/health")[0] == 200
+    except OSError:
+        running = False
+    report["backend_running"] = running
+    if running:
+        if request(receipt["port"], "/api/dashboard")[0] != 401:
+            raise RuntimeError("VERIFY_AUTH_NOT_ENFORCED")
+        code, raw = request(receipt["port"], "/api/health/ready", token)
+        ready = json.loads(raw)
+        if code != 200 or Path(ready["database"]["path"]).resolve() != root / "var" / "alodbe.db":
+            raise RuntimeError("VERIFY_DATABASE_IDENTITY_MISMATCH")
+        code, raw = request(receipt["port"], "/api/dashboard", token)
+        overview = json.loads(raw)
+        if code != 200 or overview["real_orders_allowed"] is not False:
+            raise RuntimeError("VERIFY_PAPER_SAFETY_MISMATCH")
+        report["backend_ready"] = ready["status"]
+        report["markets"] = len(overview["markets"])
+    print(json.dumps(report, indent=2, sort_keys=True))
+    print("VERIFY_PASS")
 
 
 def main() -> None:
@@ -400,12 +646,29 @@ def main() -> None:
     setup.add_argument("--profile", choices=["core", "full"], default="full")
     setup.add_argument("--legacy-v131")
     setup.add_argument("--etre-status-file")
+    change = commands.add_parser("configure")
+    for parser_ in (setup, change):
+        parser_.add_argument("--approve-binance-observations", action="store_true")
+        parser_.add_argument("--approve-solana-observations", action="store_true")
+        parser_.add_argument("--bealod-auto-scan", action="store_true")
+        parser_.add_argument("--bealod-watchlist", default="")
+        parser_.add_argument("--office-health-port", type=int)
+        parser_.add_argument("--office-ca-file")
+        parser_.add_argument("--office-read-token-stdin", action="store_true")
+    change.add_argument("--keep-office-read-token", action="store_true")
     commands.add_parser("start")
+    commands.add_parser("verify")
     commands.add_parser("show-token")
     commands.add_parser("smoke-child")
     args = parser.parse_args()
     if args.command == "install":
         install(args)
+        return
+    if args.command == "configure":
+        configure(args)
+        return
+    if args.command == "verify":
+        verify()
         return
     if args.command == "smoke-child":
         require_windows()
@@ -417,8 +680,10 @@ def main() -> None:
         return
     check_port(receipt["port"])
     print("PAPER_ONLY_LOCAL_PANEL:", f"http://127.0.0.1:{receipt['port']}", flush=True)
+    operator, office_token = load_operator(root, receipt)
+    print("OPERATOR_CONFIG:", json.dumps(operator, sort_keys=True), flush=True)
     # Run in the installed interpreter, not in a nested venv launcher.
-    env = runtime_env(root, receipt, token)
+    env = runtime_env(root, receipt, token, operator, office_token)
     os.environ.clear()
     os.environ.update(env)
     from alodbe.__main__ import main as run_backend

@@ -5,13 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
-import subprocess
 import sys
 import threading
 from decimal import Decimal
 from typing import Any
 
+from alodbe.core.isolated import IsolatedWorkerError, WorkerLimits, run_isolated
 from alodbe.data.base import DataSourceError
 
 log = logging.getLogger(__name__)
@@ -19,6 +18,7 @@ ENGINE_IDS = ("vectorbt", "nautilus")
 _LOCK = threading.Lock()
 MARKER = "ALODBE_SIMULATION_RESULT:"
 MAX_BYTES = 4 * 1024 * 1024
+SIMULATION_LIMITS = WorkerLimits(timeout_seconds=180, max_rss_mib=3072)
 
 
 def execute_replay(engine: str, plan: dict[str, Any]) -> dict[str, Any]:
@@ -30,35 +30,25 @@ def execute_replay(engine: str, plan: dict[str, Any]) -> dict[str, Any]:
         payload = json.dumps({**plan, "engine": engine}, allow_nan=False).encode("utf-8")
         if len(payload) > MAX_BYTES:
             raise DataSourceError("external_research_input_limit")
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ALODBE_")}
-        env.update(
-            OMP_NUM_THREADS="1",
-            OPENBLAS_NUM_THREADS="1",
-            MKL_NUM_THREADS="1",
-            NUMBA_NUM_THREADS="1",
-            PYTHONDONTWRITEBYTECODE="1",
-        )
         try:
-            run = subprocess.run(
+            outcome = run_isolated(
                 [sys.executable, "-m", "alodbe.ai.simulation_worker"],
-                input=payload,
-                capture_output=True,
-                timeout=180,
-                env=env,
-                check=False,
+                payload,
+                SIMULATION_LIMITS,
+                max_output_bytes=MAX_BYTES,
             )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            raise DataSourceError("external_research_worker_timeout_or_unavailable") from exc
-        if run.returncode != 0:
-            log.warning(
-                "Research worker %s failed: %s", engine, run.stderr[-4000:].decode(errors="replace")
-            )
-            raise DataSourceError(f"{engine}_research_worker_failed")
-        if len(run.stdout) > MAX_BYTES:
-            raise DataSourceError("external_research_output_limit")
+        except IsolatedWorkerError as exc:
+            if exc.reason == "worker_failed":
+                log.warning("Research worker %s failed: %s", engine, exc.detail)
+                raise DataSourceError(f"{engine}_research_worker_failed") from None
+            if exc.reason == "worker_output_limit":
+                raise DataSourceError("external_research_output_limit") from None
+            if exc.reason == "worker_memory_limit_exceeded":
+                raise DataSourceError("external_research_memory_limit_exceeded") from None
+            raise DataSourceError("external_research_worker_timeout_or_unavailable") from None
         records = [
             line[len(MARKER) :]
-            for line in run.stdout.decode("utf-8", errors="replace").splitlines()
+            for line in outcome.stdout.decode("utf-8", errors="replace").splitlines()
             if line.startswith(MARKER)
         ]
         if len(records) != 1:

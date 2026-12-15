@@ -101,8 +101,22 @@ class ResearchGate:
             return sample, "HOST_MEMORY_USAGE_HIGH"
         return sample, "READY"
 
+    def emergency(self) -> str | None:
+        """Reason to stop a *running* workload: headroom below half the admission minimum.
+
+        Unknown measurement does not stop a running job (it was admitted measured);
+        the worker's own memory cap still applies.
+        """
+        try:
+            sample = self._probe()
+        except (OSError, ValueError):
+            return None
+        if sample is not None and sample.available_bytes < (self._min_mib // 2) * MIB:
+            return "HOST_MEMORY_CRITICAL"
+        return None
+
     def acquire(self, kind: str) -> str:
-        if kind not in ("training", "simulation"):
+        if kind not in ("training", "simulation", "data_quality"):
             raise ValueError("invalid_research_workload")
         with self._lock:
             if self._active is not None:

@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime
@@ -20,8 +21,10 @@ from alodbe.ai.contracts import (
 )
 from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
 from alodbe.ai.supervised import DAILY_RESEARCH_ALGORITHMS, EQUITIES, MAX_BARS
+from alodbe.ai.training_worker import MARKER, decode_result, encode_dataset
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
+from alodbe.core.isolated import IsolatedWorkerError, WorkerLimits, run_isolated
 from alodbe.core.resources import ResearchBlocked, ResearchGate
 from alodbe.data.base import Timeframe
 from alodbe.data.quality import assess_candles
@@ -32,6 +35,9 @@ log = logging.getLogger(__name__)
 
 MODEL_STATUSES = ("registered", "training", "trained", "failed", "archived")
 JOB_STATUSES = ("queued", "running", "succeeded", "failed")
+#: A trained model is never retrained in place: a new version keeps the old one intact.
+TRAINABLE_MODEL_STATUSES = ("registered", "failed")
+DEFAULT_TRAINING_LIMITS = WorkerLimits(timeout_seconds=3600, max_rss_mib=4096)
 
 
 class IntegrationRegistry:
@@ -151,6 +157,7 @@ class TrainingService:
         clock: Clock,
         executor: ThreadPoolExecutor | None = None,
         research_gate: ResearchGate | None = None,
+        limits: WorkerLimits = DEFAULT_TRAINING_LIMITS,
     ) -> None:
         self._db = db
         self._models = models
@@ -160,7 +167,34 @@ class TrainingService:
         self._executor = executor
         self._owns_executor = executor is None
         self._research_gate = research_gate or ResearchGate()
+        self._limits = limits
         self._closed = False
+
+    def recover_interrupted(self) -> int:
+        """Fail jobs a previous process left queued/running; call once at startup.
+
+        Training runs only inside this process's single worker, so at startup no
+        queued or running job can still be alive. Leaving them would block every
+        future submission (``training_worker_busy``) forever.
+        """
+        now = utc_iso(self._clock.now())
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, model_id FROM ai_training_jobs WHERE status IN ('queued','running')"
+            ).fetchall()
+            for row in rows:
+                conn.execute(
+                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? WHERE id=?",
+                    ("interrupted_by_restart", now, row["id"]),
+                )
+                conn.execute(
+                    "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
+                    "updated_at=? WHERE id=? AND status='training'",
+                    (now, row["model_id"]),
+                )
+        if rows:
+            log.warning("Marked %d interrupted training job(s) as failed", len(rows))
+        return len(rows)
 
     def _pool(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -179,6 +213,8 @@ class TrainingService:
         if self._closed:
             raise ResearchBlocked("TRAINING_SERVICE_CLOSED")
         model = self._models.get(model_id)
+        if model["status"] not in TRAINABLE_MODEL_STATUSES:
+            raise ValueError("model_not_trainable_register_new_version")
         integration = self._integrations.get(model["integration"])
         integration.ensure_ready(Capability.TRAIN)
         for key in ("symbol", "timeframe", "adapter_id"):
@@ -285,7 +321,7 @@ class TrainingService:
                 candles=tuple(candles),
             )
             self._research_gate.recheck(token)
-            result = integration.train(model["params"], dataset)
+            result = self._train(integration, model["params"], dataset)
             self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden
             log.exception("training job %s failed", job_id)
@@ -301,6 +337,51 @@ class TrainingService:
                     (now, model["id"]),
                 )
             return
+
+    def _train(
+        self, integration: AIIntegration, params: dict[str, Any], dataset: TrainingDataset
+    ) -> TrainingResult:
+        """Catalog integrations train in a child process with time and memory caps.
+
+        Only integrations injected by tests (not in the catalog) run in-process.
+        """
+        if type(integration) not in ALL_INTEGRATIONS:
+            return integration.train(params, dataset)
+        payload = json.dumps(
+            {
+                "integration_id": integration.descriptor.id,
+                "params": params,
+                "dataset": encode_dataset(dataset),
+            },
+            allow_nan=False,
+        ).encode("utf-8")
+        try:
+            outcome = run_isolated(
+                [sys.executable, "-I", "-m", "alodbe.ai.training_worker"],
+                payload,
+                self._limits,
+                host_emergency=self._research_gate.emergency,
+            )
+        except IsolatedWorkerError as exc:
+            if exc.detail:
+                log.warning("training worker stderr: %s", exc.detail)
+            raise RuntimeError(exc.reason) from None
+        records = [
+            line[len(MARKER) :]
+            for line in outcome.stdout.decode("utf-8", errors="replace").splitlines()
+            if line.startswith(MARKER)
+        ]
+        if len(records) != 1:
+            raise RuntimeError("training_worker_result_missing")
+        result = decode_result(records[0])
+        result.metrics["worker"] = {
+            "isolated_process": True,
+            "peak_rss_mib": outcome.peak_rss_mib,
+            "elapsed_seconds": outcome.elapsed_seconds,
+            "max_rss_mib": self._limits.max_rss_mib,
+            "timeout_seconds": self._limits.timeout_seconds,
+        }
+        return result
 
     def _finish_success(self, job_id: int, model_id: int, result: TrainingResult) -> None:
         metrics = dict(result.metrics)

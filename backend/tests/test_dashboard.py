@@ -33,7 +33,8 @@ def test_dashboard_separates_currencies_and_last_fill_marks(client, services):
         conn.execute("UPDATE paper_accounts SET cash='1799' WHERE id=?", (account["id"],))
         # Explicit accounting fixture, not a market observation or an executed order.
         conn.execute(
-            "INSERT INTO paper_positions VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO paper_positions(account_id,symbol,quantity,avg_price,last_price,"
+            "realized_pnl,updated_at) VALUES(?,?,?,?,?,?,?)",
             (account["id"], "ABC", "2", "100", "110", "0", services.clock.now().isoformat()),
         )
     before = services.ledger.list_accounts()
@@ -45,7 +46,7 @@ def test_dashboard_separates_currencies_and_last_fill_marks(client, services):
     assert Decimal(totals["USD"]["equity"]) == Decimal("5019")
     assert Decimal(totals["USD"]["net_pnl_last_fill"]) == Decimal("19")
     assert portfolio["position_count"] == 1
-    assert portfolio["marking"] == "last_fill_price_not_live"
+    assert portfolio["marking"] == "last_fill_or_server_quote_mark_not_streaming"
     assert portfolio["positions"][0]["unrealized_pnl_last_fill"] == "20"
     assert report["etre"]["summary"] is None
     assert services.ledger.list_accounts() == before
@@ -90,3 +91,20 @@ def test_dashboard_not_available_to_office_reader(settings):
         assert client.get("/api/dashboard").status_code == 401
         response = client.get("/api/dashboard", headers={"Authorization": f"Bearer {token}"})
         assert response.status_code == 401
+
+
+def test_every_market_reports_honest_auto_paper_status(client):
+    markets = {m["id"]: m for m in client.get("/api/dashboard").json()["markets"]}
+    assert len(markets) == 6
+    for market in markets.values():
+        # Nothing runs automatically yet; each market names what is missing.
+        assert market["auto_paper"] == "BLOCKED"
+        assert market["blockers"]
+        assert market["promoted_ai_model"] is None
+        assert market["model_promotion_requires_operator"] is True
+        assert market["paper_accounts"] == 0 and market["last_paper_fill_at"] is None
+        assert market["risk"]["kill_switch_active"] is False
+    assert "etre_central_risk_not_linked" in markets["binance_futures"]["blockers"]
+    assert "bealod_size_quote_provider_missing" in markets["bealod_solana"]["blockers"]
+    assert "execution_quote_source_not_configured" in markets["nasdaq"]["blockers"]
+    assert markets["bealod_solana"]["risk"]["max_open_positions"] == 5

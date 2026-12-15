@@ -16,6 +16,7 @@ from alodbe import __version__
 from alodbe.api.routes import ai, dashboard, data, health, markets, office, paper, risk
 from alodbe.config import Settings, get_settings
 from alodbe.core.auth import install_auth, validate_auth_settings
+from alodbe.core.headers import SecurityHeadersMiddleware
 from alodbe.core.safety import LiveTradingForbiddenError
 from alodbe.services import Services, build_services
 
@@ -58,6 +59,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Content-Type", "Authorization"],
     )
+    # Outermost: also covers 401 responses from the auth layer.
+    app.add_middleware(SecurityHeadersMiddleware)
     for module in (health, markets, risk, paper, ai, data, office, dashboard):
         app.include_router(module.router)
 

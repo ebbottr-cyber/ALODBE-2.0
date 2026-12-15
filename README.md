@@ -3,7 +3,7 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.012 Windows kurulum adayı.** Kaynak kodu Paper ve araştırma
+> **Durum: V2.0.013 Windows kurulum adayı (paket sürümü 2.0.13).** Kaynak kodu Paper ve araştırma
 > moduyla sınırlıdır. CI'dan geçen bileşenler, VPS'deki otomatik botların
 > çalıştığını veya gerçek piyasa performansını kanıtlamaz.
 
@@ -71,7 +71,7 @@ GitHub Actions bunları Ubuntu ve Windows Server 2022 üzerinde çalıştırır.
 | GET | `/api/health/detailed` | Tüm alt sistemlerin gerçek durumu |
 | GET | `/api/markets`, `/api/markets/{id}` | Piyasa motorları |
 | GET/PUT | `/api/risk`, `/api/risk/limits/{market}` | Risk limitleri |
-| POST | `/api/risk/kill-switch` | Global kill switch |
+| POST | `/api/risk/kill-switch` | Kill switch: bu defterdeki tüm piyasalarda riski artıran Paper emirlerini durdurur; pozisyon azaltma/kapama serbesttir; dış ETRE worker'ını durdurmaz |
 | GET/POST | `/api/paper/accounts` | Paper hesaplar |
 | POST | `/api/paper/accounts/{id}/orders` | Paper emir (sunucu fiyatı zorunlu; istemci fiyatı isteğe bağlı beklenti) |
 | GET | `/api/paper/accounts/{id}/positions`, `/orders` | Defter |

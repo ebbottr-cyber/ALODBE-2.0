@@ -6,6 +6,16 @@ function money(value: string | number, currency: string) {
   return `${value} ${currency}`;
 }
 
+export const BLOCKER_LABELS: Record<string, string> = {
+  execution_managed_by_external_etre: "Emirler dış ETRE worker'ında",
+  etre_central_risk_not_linked: "ETRE merkezi riske bağlı değil",
+  bealod_observation_scan_not_running: "BEALOD gözlem taraması çalışmıyor",
+  bealod_size_quote_provider_missing: "Boyutlu havuz kotasyonu kaynağı yok",
+  bealod_paper_cycle_not_scheduled: "Paper döngüsü zamanlanmadı",
+  execution_quote_source_not_configured: "Sunucu fiyat kaynağı bağlı değil",
+  equity_auto_paper_scheduler_not_implemented: "Otomatik Paper zamanlayıcısı yok",
+};
+
 const NEWS_LABELS = {
   not_configured: "Haber kaynağı henüz bağlı değil.",
   stale: "Haber kaydı güncel değil.",
@@ -31,6 +41,10 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
             <strong>{m.name}</strong>
             <span>{m.session_open_now ? "Planlı seans açık" : "Planlı seans kapalı"}</span>
             <Badge value={m.state} />
+            <span className="hint">Otomatik Paper: {m.auto_paper === "RUNNING" ? "çalışıyor" : "kapalı"} · {m.open_positions} açık pozisyon</span>
+            {m.auto_paper !== "RUNNING" && m.blockers.length > 0 && (
+              <span className="hint">İşlem yok: {m.blockers.map((b) => BLOCKER_LABELS[b] ?? b).join("; ")}</span>
+            )}
           </button>
         ))}
       </div>

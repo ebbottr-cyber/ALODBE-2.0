@@ -39,6 +39,8 @@ class Settings:
     office_read_token: str | None = field(default=None, repr=False)
     research_min_available_mib: int = 2048
     research_max_used_pct: int = 85
+    training_timeout_seconds: int = 3600
+    training_max_rss_mib: int = 4096
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "var")
     db_filename: str = "alodbe.db"
     frontend_dist: Path = field(default_factory=lambda: REPO_ROOT / "frontend" / "dist")
@@ -76,6 +78,8 @@ class Settings:
             office_read_token=os.environ.get("ALODBE_OFFICE_READ_TOKEN"),
             research_min_available_mib=int(os.environ.get("ALODBE_RESEARCH_MIN_RAM_MIB", "2048")),
             research_max_used_pct=int(os.environ.get("ALODBE_RESEARCH_MAX_RAM_PCT", "85")),
+            training_timeout_seconds=int(os.environ.get("ALODBE_TRAINING_TIMEOUT_S", "3600")),
+            training_max_rss_mib=int(os.environ.get("ALODBE_TRAINING_MAX_RSS_MIB", "4096")),
             data_dir=Path(data_dir) if data_dir else base.data_dir,
             db_filename=os.environ.get("ALODBE_DB_FILENAME", base.db_filename),
             frontend_dist=Path(dist) if dist else base.frontend_dist,

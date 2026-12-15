@@ -113,3 +113,9 @@ def test_quality_api_scopes_adapter_and_reports_observed_rows(client, services, 
     assert mismatch.status_code == 422
     empty = client.get("/api/data/quality", params={**params, "symbol": "MISSING"}).json()
     assert empty["status"] == "rejected" and empty["quality"]["rows"] == 0
+    # A running research workload holds the shared lease: the scan waits its turn (409).
+    with services.research_gate.reserve("training"):
+        busy = client.get("/api/data/quality", params=params)
+    assert busy.status_code == 409 and busy.json()["detail"] == "RESEARCH_WORKER_BUSY"
+    assert services.research_gate.status()["active_workload"] is None
+    assert client.get("/api/data/quality", params=params).status_code == 200

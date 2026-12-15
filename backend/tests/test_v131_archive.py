@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -101,3 +102,74 @@ def test_csv_data_is_not_shared_across_markets(services):
     assert services.data_sources.get("csv_nyse").health().state is AdapterState.NOT_CONFIGURED
     assert services.markets.get("nasdaq").state().value == "ready"
     assert services.markets.get("nyse").state().value == "no_data_source"
+
+
+def _wal_source(path):
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute(
+        "CREATE TABLE bars (market TEXT, venue TEXT, instrument_id TEXT, interval TEXT, "
+        "opened_utc INTEGER, open TEXT, high TEXT, low TEXT, close TEXT, volume TEXT, "
+        "source TEXT, fetched_utc INTEGER)"
+    )
+    for i, day in enumerate((1767225600, 1767312000, 1767312000)):  # last row duplicates
+        conn.execute(
+            "INSERT INTO bars VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("BIST", "XBIST", "XBIST:ABC", "1d", day, "10", "12", "9", "11", "1", "f", day + i),
+        )
+    conn.commit()
+    return conn
+
+
+def test_wal_source_closed_gets_no_side_files_and_report_proves_it(tmp_path):
+    legacy_dir = tmp_path / "legacy"
+    legacy_dir.mkdir()
+    source = legacy_dir / "v131.sqlite3"
+    _wal_source(source).close()  # clean close checkpoints and removes -wal/-shm
+    listing = sorted(p.name for p in legacy_dir.iterdir())
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    target = create_snapshot(source, tmp_path / "new")
+    assert sorted(p.name for p in legacy_dir.iterdir()) == listing  # no -shm/-wal created
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+    report = json.loads((target.parent / "v131.report.json").read_text("utf-8"))
+    assert report["source_unchanged"] is True
+    assert report["source_opened_by_sqlite"] is False
+    assert report["source_before"] == report["source_after"]
+    assert report["source_before"]["files"]["db"]["sha256"] == before
+    assert report["duplicate_bar_rows"] == 1
+    assert report["rows_by_market_venue"]["BIST/XBIST"]["rows"] == 3
+    assert report["market_mapping"]["BIST/XBIST"] == "bist"
+    assert report["integrity_quick_check"] == "ok"
+    assert report["snapshot_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert sorted(p.name for p in target.parent.iterdir()) == ["v131.report.json", "v131.sqlite3"]
+
+
+def test_wal_source_with_live_writer_is_copied_consistently_untouched(tmp_path):
+    legacy_dir = tmp_path / "legacy"
+    legacy_dir.mkdir()
+    source = legacy_dir / "v131.sqlite3"
+    writer = _wal_source(source)  # stays open: committed rows live only in the WAL
+    try:
+        wal = legacy_dir / "v131.sqlite3-wal"
+        assert wal.stat().st_size > 0
+        state = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in legacy_dir.iterdir()}
+        target = create_snapshot(source, tmp_path / "new")
+        after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in legacy_dir.iterdir()}
+        assert after == state
+        with open_read_only(target) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM bars").fetchone()[0] == 3
+    finally:
+        writer.close()
+
+
+def test_source_changing_during_copy_is_refused(tmp_path, monkeypatch):
+    import alodbe.data.v131_archive as archive
+
+    source = tmp_path / "legacy.sqlite3"
+    _wal_source(source).close()
+    states = iter(range(100))
+    monkeypatch.setattr(archive, "_source_state", lambda _path: next(states))
+    with pytest.raises(DataSourceError, match="v131_source_changing_during_copy"):
+        create_snapshot(source, tmp_path / "new")
+    assert not (tmp_path / "new" / "history" / "v131.sqlite3").exists()

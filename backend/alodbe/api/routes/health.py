@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
-from alodbe import FOUNDATION_TAG, __version__
+from alodbe import FOUNDATION_TAG, RELEASE_LABEL, __version__
 from alodbe.ai.contracts import IntegrationStatus
 from alodbe.api.deps import get_services
 from alodbe.core.clock import utc_iso
@@ -62,6 +62,7 @@ def detailed(services: Svc, response: Response) -> dict:
     return {
         "status": overall,
         "foundation": FOUNDATION_TAG,
+        "release": RELEASE_LABEL,
         "version": __version__,
         "time": utc_iso(now),
         "uptime_seconds": round(time.monotonic() - services.started_monotonic, 3),

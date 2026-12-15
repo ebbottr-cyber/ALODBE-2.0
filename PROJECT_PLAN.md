@@ -497,3 +497,33 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   test_all.sh was not run in this connector workflow.
 - All acceptance blockers in V2.0.011-A remain. A successful ZIP build or
   install does not constitute six working automatic paper bots.
+
+### V2.0.013 — stabilization of audit findings (local, not yet CI-verified)
+
+- P0: repaired `scripts/test_windows_package.ps1` (unterminated regex and a
+  duplicated block). Every `.ps1` is now parsed in CI on Ubuntu and Windows.
+  `test_all.ps1` stops on the first failing native command.
+- Training: interrupted jobs are failed at startup (`interrupted_by_restart`),
+  catalog integrations train in a child process with a wall-clock and a peak
+  memory cap and are stopped under host-memory emergency. Simulation workers
+  use the same runner. A trained model is never retrained in place.
+- Model promotion: a measured gate (baseline gate, artifact integrity, exact
+  binomial test p < 0.05 on held-out test rows) plus an exact operator
+  confirmation phrase; history and rollback. Training never promotes.
+  A champion authorizes no orders.
+- Central risk: reduce/close orders are never blocked by kill switch, market
+  stop or order-size cap; daily loss uses marked equity versus the day-start
+  observation; drawdown, market-wide exposure and stale-mark limits; BEALOD at
+  most five open positions across all accounts, counted in the write
+  transaction (tested with concurrent orders).
+- Installer: operator-approved observation sources, BEALOD watchlist and AI
+  Office link (DPAPI read token via hidden prompt/stdin), `configure` and
+  read-only `verify` commands, exact hash-pinned full-profile lock file.
+- V131: byte-level working copy; source never opened by SQLite; before/after
+  hash report, duplicates and per-market counts.
+- Security headers (CSP, frame, nosniff, referrer) on every response.
+- Dashboard: honest per-market automatic Paper status with blockers.
+- Not done here: automatic Paper schedulers for any market, quote providers,
+  ETRE central-risk link, holiday calendars. Windows install, the combined
+  217-package environment and VPS measurements are verified only by the
+  Windows CI job/VPS, which have not run for this change.

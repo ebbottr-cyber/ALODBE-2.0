@@ -337,7 +337,7 @@ export interface TerminalOverview {
     positions_truncated: boolean;
     daily_equity_change: null;
   };
-  markets: { id: string; name: string; state: string; session_open_now: boolean; execution_quote_configured: boolean }[];
+  markets: TerminalMarket[];
   etre: EtreStatus;
   bealod: BealodShadowStatus;
   academy: {
@@ -354,4 +354,27 @@ export interface TerminalOverview {
     network_used: false;
     items: { title: string; url: string; publisher: string; published_at: string }[];
   };
+}
+
+export interface TerminalMarket {
+  id: string;
+  name: string;
+  state: string;
+  session_open_now: boolean;
+  execution_quote_configured: boolean;
+  paper_accounts: number;
+  open_positions: number;
+  last_paper_fill_at: string | null;
+  risk: {
+    trading_enabled: boolean;
+    kill_switch_active: boolean;
+    max_daily_loss: string;
+    max_drawdown_pct: string;
+    max_open_positions: number;
+  };
+  auto_paper: "RUNNING" | "BLOCKED";
+  blockers: string[];
+  strategy: string;
+  promoted_ai_model: string | null;
+  model_promotion_requires_operator: true;
 }

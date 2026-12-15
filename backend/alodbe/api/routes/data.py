@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alodbe.api.deps import get_services
+from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import DataSourceError, Timeframe
 from alodbe.data.quality import assess_candles
 from alodbe.data.quotes import validate_quote
@@ -125,10 +126,14 @@ def data_quality(
     if market_id not in adapter.info.markets or adapter.info.requires_network:
         raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
     try:
-        bars = adapter.fetch_candles(symbol, timeframe, limit=limit)
-        report = assess_candles(
-            bars, symbol, timeframe, services.clock.now(), services.markets.get(market_id)
-        )
+        # Large history scans share the single research lease and its memory admission.
+        with services.research_gate.reserve("data_quality"):
+            bars = adapter.fetch_candles(symbol, timeframe, limit=limit)
+            report = assess_candles(
+                bars, symbol, timeframe, services.clock.now(), services.markets.get(market_id)
+            )
+    except ResearchBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (DataSourceError, ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail="dataset_read_or_validation_failed") from exc
     if not report.structurally_valid:

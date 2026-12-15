@@ -5,7 +5,7 @@ import App from "../App";
 const health = {
   status: "ok",
   foundation: "FOUNDATION V2.0.001",
-  version: "2.0.1",
+  version: "2.0.13",
   time: "2026-12-15T00:00:00+00:00",
   uptime_seconds: 3,
   checks: { database: "ok", trading_mode_paper: "ok", live_trading_disabled: "ok" },
@@ -252,7 +252,13 @@ describe("App", () => {
       observed_at: "2026-12-15T00:00:00+00:00",
       trading_mode: "paper", real_orders_allowed: false, internal_kill_switch_active: false,
       portfolio: { totals_by_currency: [], accounts: [], positions: [], position_count: 0, positions_truncated: false, daily_equity_change: null },
-      markets: [],
+      markets: [{
+        id: "nasdaq", name: "NASDAQ", state: "not_configured", session_open_now: false,
+        execution_quote_configured: false, paper_accounts: 0, open_positions: 0, last_paper_fill_at: null,
+        risk: { trading_enabled: true, kill_switch_active: false, max_daily_loss: "250", max_drawdown_pct: "20", max_open_positions: 5 },
+        auto_paper: "BLOCKED", blockers: ["execution_quote_source_not_configured", "equity_auto_paper_scheduler_not_implemented"],
+        strategy: "SMA20/50", promoted_ai_model: null, model_promotion_requires_operator: true,
+      }],
       academy: { integrations: [], jobs: { queued: 0, running: 0, succeeded: 0, failed: 0 } },
       office: { state: "not_connected", health: null },
       etre: { status: "not_configured", cycle_fresh: false, summary: null },
@@ -266,6 +272,8 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: "Ana Sayfa" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Henüz iç Paper hesabı yok.")).toBeInTheDocument();
     expect(screen.getByText("Haber kaynağı henüz bağlı değil.")).toBeInTheDocument();
+    expect(screen.getByText(/Otomatik Paper: kapalı · 0 açık pozisyon/)).toBeInTheDocument();
+    expect(screen.getByText("İşlem yok: Sunucu fiyat kaynağı bağlı değil; Otomatik Paper zamanlayıcısı yok")).toBeInTheDocument();
     expect(screen.getByText(/Günlük özsermaye değişimi: bilinmiyor/)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Hisse Araştırma" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Menüyü aç veya kapat" }));

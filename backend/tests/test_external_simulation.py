@@ -70,7 +70,8 @@ def test_reconciliation_never_fabricates_missing_fills(services):
 )
 def test_real_external_replay(services, client, engine_id, module):
     if importlib.util.find_spec(module) is None:
-        if os.environ.get("ALODBE_REQUIRE_SIMULATION") == engine_id:
+        required = {e.strip() for e in os.environ.get("ALODBE_REQUIRE_SIMULATION", "").split(",")}
+        if engine_id in required or "all" in required:
             pytest.fail(f"required simulation package missing: {module}")
         pytest.skip("optional simulation library not installed")
     plan, native = make_plan(services)

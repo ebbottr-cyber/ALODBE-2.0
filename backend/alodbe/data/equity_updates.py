@@ -115,7 +115,7 @@ def import_update(
         raise DataSourceError("equity_import_quality_rejected")
 
     new_rows = unchanged_rows = 0
-    with (db.transaction() if apply else db.connection()) as conn:
+    with db.transaction() if apply else db.connection() as conn:
         if not apply:
             conn.execute("PRAGMA query_only = ON")
             conn.execute("BEGIN")

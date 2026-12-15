@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alodbe.ai.contracts import Capability, IntegrationUnavailableError
 from alodbe.api.deps import get_engine, get_services
+from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import DataSourceError, Timeframe
 from alodbe.markets.base import AssetClass
 from alodbe.markets.equity_research import MAX_BARS, ReplayConfig, research
@@ -68,30 +69,32 @@ def equity_research(
         raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
     try:
         config = ReplayConfig(initial_cash, entry_budget, fee_bps, slippage_bps)
-        now = services.clock.now()
-        # Do not include a potentially open daily candle.
-        bars = adapter.fetch_candles(symbol, Timeframe.D1, end=now - timedelta(days=1), limit=limit)
-        plan_orders: list[dict] = []
-        report = research(
-            engine, adapter.info.id, symbol, bars, now, config, trade_plan=plan_orders
-        )
-        if simulation_engine != "native" and report["status"] == "RESEARCH_COMPLETE":
-            integration = services.integrations.get(simulation_engine)
-            integration.ensure_ready(Capability.BACKTEST)
-            timestamps = [b.open_time.astimezone(UTC).isoformat() for b in bars]
-            indices = {stamp: index for index, stamp in enumerate(timestamps)}
-            plan = {
-                "timestamps": timestamps,
-                "opens": [str(b.open) for b in bars],
-                "closes": [str(b.close) for b in bars],
-                "orders": [{**o, "index": indices[o["simulated_open_utc"]]} for o in plan_orders],
-                "currency": engine.spec.quote_currency,
-                "initial_cash": str(config.initial_cash),
-                "fee_rate": str(config.fee_bps / Decimal(10000)),
-                "slippage_rate": str(config.slippage_bps / Decimal(10000)),
-            }
-            report["external_replay"] = integration.backtest(plan)
-    except IntegrationUnavailableError as exc:
+        with services.research_gate.reserve("simulation") as lease:
+            now = services.clock.now()
+            # Do not include a potentially open daily candle.
+            bars = adapter.fetch_candles(symbol, Timeframe.D1, end=now - timedelta(days=1), limit=limit)
+            plan_orders: list[dict] = []
+            report = research(
+                engine, adapter.info.id, symbol, bars, now, config, trade_plan=plan_orders
+            )
+            if simulation_engine != "native" and report["status"] == "RESEARCH_COMPLETE":
+                integration = services.integrations.get(simulation_engine)
+                integration.ensure_ready(Capability.BACKTEST)
+                timestamps = [b.open_time.astimezone(UTC).isoformat() for b in bars]
+                indices = {stamp: index for index, stamp in enumerate(timestamps)}
+                plan = {
+                    "timestamps": timestamps,
+                    "opens": [str(b.open) for b in bars],
+                    "closes": [str(b.close) for b in bars],
+                    "orders": [{**o, "index": indices[o["simulated_open_utc"]]} for o in plan_orders],
+                    "currency": engine.spec.quote_currency,
+                    "initial_cash": str(config.initial_cash),
+                    "fee_rate": str(config.fee_bps / Decimal(10000)),
+                    "slippage_rate": str(config.slippage_bps / Decimal(10000)),
+                }
+                services.research_gate.recheck(lease)
+                report["external_replay"] = integration.backtest(plan)
+    except (IntegrationUnavailableError, ResearchBlocked) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except DataSourceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

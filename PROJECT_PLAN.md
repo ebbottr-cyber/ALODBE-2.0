@@ -186,3 +186,25 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
 - Five-position risk cap remains enforced. No execution quotes, automatic fills,
   on-chain transactions or USD-to-SOL conversion are implemented by this service.
 - Source permission and real network/runtime validation are still pending.
+
+
+### V2.0.003-C — BEALOD size-quote-gated paper cycle
+
+- New BEALOD paper accounts are USD-denominated, matching the legacy 100 USD
+  entry budget. Existing SOL accounts are not converted or overwritten;
+  currency mismatch requires explicit reconciliation.
+- The dedicated cycle uses a trusted exact-size, pool-specific quote provider,
+  NOT DEX Screener observation prices. Buys reserve at most 100 USD including
+  simulated 0.3% fees and 0.5% adverse slippage. Exits manage the full position
+  using a fresh size quote and +8% / -5% thresholds or a fresh flat signal.
+- Central risk checks run inside the same transaction as the fill; five open
+  positions per selected account remain the upper bound. Duplicate entry
+  signals and quote references are blocked. Quote references, raw prices,
+  pool identities and reasons are persisted alongside paper orders.
+- Generic Solana orders are refused at the API and ledger boundaries.
+- The new cycle is callable for controlled testing; it is NOT scheduled by the
+  application. No approved size-quote provider is configured. Tests use
+  deterministic offline fixtures, not executable live market data. Actual
+  automatic paper execution and source validation remain blocked.
+- No wallet or real exchange transaction is implemented. No existing VPS
+  process or ledger was modified.

@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import math
 import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -108,7 +110,7 @@ def test_real_optional_library_training(services, algorithm):
     assert metrics["library_version"]
     assert metrics["dataset_sha256"] == make_split(dataset).dataset_sha256
     assert metrics["execution_authorized"] is False
-    assert metrics["artifact_persisted"] is False
+    assert metrics["artifact_persisted"] is True
     assert metrics["baseline_gate"] in ("PASS", "FAIL")
     assert 0 <= metrics["test"]["accuracy"] <= 1
     assert 0 <= metrics["test"]["balanced_accuracy"] <= 1
@@ -116,6 +118,42 @@ def test_real_optional_library_training(services, algorithm):
     saved = services.models.get(model["id"])
     assert saved["metrics"] == metrics
     assert saved["artifact_path"] is None
+    meta = services.training.artifact_metadata(job["id"])
+    assert meta["integrity_verified"] is True
+    assert meta["sha256"] == metrics["artifact_sha256"]
+    assert meta["execution_authorized"] is False
+    assert "payload" not in meta
+    with services.db.connection() as conn:
+        raw = conn.execute(
+            "SELECT payload FROM ai_research_artifacts WHERE job_id=?", (job["id"],)
+        ).fetchone()[0]
+    artifact = json.loads(raw)
+    split = make_split(dataset)
+    if algorithm == "lightgbm":
+        import lightgbm as lgb
+        import numpy as np
+
+        booster = lgb.Booster(model_str=artifact["model"])
+        matrix = np.asarray([[s.x[f] for f in artifact["features"]] for s in split.test])
+        probabilities = booster.predict(matrix, num_threads=1).tolist()
+    else:
+        probabilities = []
+        for sample in split.test:
+            score = artifact["intercept"]
+            for feature in artifact["features"]:
+                var = artifact["variances"][feature]
+                centered = sample.x[feature] - artifact["means"][feature]
+                scaled = centered / math.sqrt(var) if var > 0 else 0.0
+                score += artifact["weights"][feature] * scaled
+            probabilities.append(1 / (1 + math.exp(-score)))
+    assert sum((p - s.y) ** 2 for p, s in zip(probabilities, split.test, strict=True)) / len(
+        split.test
+    ) == pytest.approx(metrics["test"]["brier_loss"])
+    with services.db.transaction() as conn:
+        conn.execute(
+            "UPDATE ai_research_artifacts SET payload=? WHERE job_id=?", ("{}", job["id"])
+        )
+    assert not services.training.artifact_metadata(job["id"])["integrity_verified"]
     if algorithm == "river":
         assert metrics["online_updates"] == metrics["train_rows"]
         assert metrics["live_online_updates_enabled"] is False

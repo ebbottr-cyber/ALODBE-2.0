@@ -12,9 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 
 
-def validate_auth_settings(
-    host: str, token: str | None, office_token: str | None = None
-) -> None:
+def validate_auth_settings(host: str, token: str | None, office_token: str | None = None) -> None:
     if host not in ("127.0.0.1", "::1"):
         raise RuntimeError("ALODBE_HOST must be loopback; use an authenticated TLS proxy")
     if token is None or not _TOKEN_PATTERN.fullmatch(token):

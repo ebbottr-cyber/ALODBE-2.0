@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import subprocess
@@ -13,6 +14,7 @@ from typing import Any
 
 from alodbe.data.base import DataSourceError
 
+log = logging.getLogger(__name__)
 ENGINE_IDS = ("vectorbt", "nautilus")
 _LOCK = threading.Lock()
 MARKER = "ALODBE_SIMULATION_RESULT:"
@@ -49,6 +51,9 @@ def execute_replay(engine: str, plan: dict[str, Any]) -> dict[str, Any]:
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise DataSourceError("external_research_worker_timeout_or_unavailable") from exc
         if run.returncode != 0:
+            log.warning(
+                "Research worker %s failed: %s", engine, run.stderr[-4000:].decode(errors="replace")
+            )
             raise DataSourceError(f"{engine}_research_worker_failed")
         if len(run.stdout) > MAX_BYTES:
             raise DataSourceError("external_research_output_limit")

@@ -1,0 +1,68 @@
+"""FastAPI application factory. One backend port (default 8710) serves API + built UI."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from alodbe import __version__
+from alodbe.api.routes import ai, data, health, markets, paper, risk
+from alodbe.config import Settings, get_settings
+from alodbe.core.safety import LiveTradingForbiddenError
+from alodbe.services import Services, build_services
+
+log = logging.getLogger("alodbe")
+
+
+def create_app(settings: Settings | None = None, services: Services | None = None) -> FastAPI:
+    settings = settings or (services.settings if services else get_settings())
+    if settings.live_trading_requested:
+        # Refuse to start rather than silently ignoring the request.
+        raise LiveTradingForbiddenError("ALODBE_LIVE_TRADING was set")
+
+    svc = services or build_services(settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        svc.close()
+
+    app = FastAPI(title="ALODBE 2.0", version=__version__, lifespan=lifespan)
+    app.state.services = svc
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_methods=["GET", "POST", "PUT"],
+        allow_headers=["Content-Type"],
+    )
+    for module in (health, markets, risk, paper, ai, data):
+        app.include_router(module.router)
+
+    _mount_frontend(app, settings.frontend_dist)
+    return app
+
+
+def _mount_frontend(app: FastAPI, dist: Path) -> None:
+    index = dist / "index.html"
+    if not index.is_file():
+        log.info("frontend build not found at %s; serving API only", dist)
+        return
+    assets = dist / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (dist / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(dist.resolve()):
+            return FileResponse(candidate)
+        return FileResponse(index)

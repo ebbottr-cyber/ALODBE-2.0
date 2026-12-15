@@ -1,0 +1,260 @@
+"""AI Academy: integration registry, model registry and training job service."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from typing import Any
+
+from alodbe.ai.contracts import (
+    AIIntegration,
+    Capability,
+    IntegrationUnavailableError,
+    TrainingDataset,
+)
+from alodbe.ai.integrations.catalog import ALL_INTEGRATIONS
+from alodbe.core.clock import Clock, utc_iso
+from alodbe.core.db import Database
+from alodbe.data.base import Timeframe
+from alodbe.data.registry import DataSourceRegistry
+
+log = logging.getLogger(__name__)
+
+MODEL_STATUSES = ("registered", "training", "trained", "failed", "archived")
+JOB_STATUSES = ("queued", "running", "succeeded", "failed")
+
+
+class IntegrationRegistry:
+    def __init__(self, integrations: list[AIIntegration] | None = None) -> None:
+        items = integrations if integrations is not None else [c() for c in ALL_INTEGRATIONS]
+        self._items: dict[str, AIIntegration] = {}
+        for item in items:
+            self.register(item)
+
+    def register(self, integration: AIIntegration) -> None:
+        key = integration.descriptor.id
+        if key in self._items:
+            raise ValueError(f"integration already registered: {key}")
+        self._items[key] = integration
+
+    def get(self, integration_id: str) -> AIIntegration:
+        try:
+            return self._items[integration_id]
+        except KeyError:
+            raise KeyError(f"unknown integration: {integration_id}") from None
+
+    def all(self) -> list[AIIntegration]:
+        return list(self._items.values())
+
+
+def _model_row(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    d["params"] = json.loads(d["params"])
+    d["metrics"] = json.loads(d["metrics"]) if d["metrics"] else None
+    return d
+
+
+def _job_row(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    d["dataset"] = json.loads(d["dataset"])
+    d["metrics"] = json.loads(d["metrics"]) if d["metrics"] else None
+    return d
+
+
+class ModelRegistry:
+    """Persistent catalogue of models. Metrics are only ever written by a finished job."""
+
+    def __init__(self, db: Database, integrations: IntegrationRegistry, clock: Clock) -> None:
+        self._db = db
+        self._integrations = integrations
+        self._clock = clock
+
+    def register(
+        self, name: str, integration_id: str, market_id: str | None, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._integrations.get(integration_id)  # validates id
+        if not name.strip():
+            raise ValueError("model name is required")
+        now = utc_iso(self._clock.now())
+        with self._db.transaction() as conn:
+            version = conn.execute(
+                "SELECT COALESCE(MAX(version),0)+1 FROM ai_models WHERE name=?", (name,)
+            ).fetchone()[0]
+            cur = conn.execute(
+                "INSERT INTO ai_models(name,integration,market_id,version,status,params,"
+                "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    name,
+                    integration_id,
+                    market_id,
+                    version,
+                    "registered",
+                    json.dumps(params),
+                    now,
+                    now,
+                ),
+            )
+            model_id = cur.lastrowid
+        return self.get(model_id)
+
+    def get(self, model_id: int) -> dict[str, Any]:
+        with self._db.connection() as conn:
+            row = conn.execute("SELECT * FROM ai_models WHERE id=?", (model_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"model {model_id} not found")
+        return _model_row(row)
+
+    def list(self) -> list[dict[str, Any]]:
+        with self._db.connection() as conn:
+            rows = conn.execute("SELECT * FROM ai_models ORDER BY id").fetchall()
+        return [_model_row(r) for r in rows]
+
+    def set_status(self, model_id: int, status: str, **fields: Any) -> None:
+        if status not in MODEL_STATUSES:
+            raise ValueError(f"invalid model status {status}")
+        sets = ["status=?", "updated_at=?"]
+        values: list[Any] = [status, utc_iso(self._clock.now())]
+        if "metrics" in fields:
+            sets.append("metrics=?")
+            values.append(json.dumps(fields["metrics"]))
+        if "artifact_path" in fields:
+            sets.append("artifact_path=?")
+            values.append(fields["artifact_path"])
+        with self._db.transaction() as conn:
+            conn.execute(f"UPDATE ai_models SET {', '.join(sets)} WHERE id=?", (*values, model_id))
+
+
+class TrainingService:
+    """Queues and runs training jobs, one at a time (low resource use).
+
+    A job can only be submitted when the model's integration is READY and supports
+    training; otherwise :class:`IntegrationUnavailableError` is raised and nothing is
+    queued. Data is loaded from a registered data adapter, never generated.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        models: ModelRegistry,
+        integrations: IntegrationRegistry,
+        data_sources: DataSourceRegistry,
+        clock: Clock,
+        executor: ThreadPoolExecutor | None = None,
+    ) -> None:
+        self._db = db
+        self._models = models
+        self._integrations = integrations
+        self._data = data_sources
+        self._clock = clock
+        self._executor = executor
+        self._owns_executor = executor is None
+
+    def _pool(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-train")
+        return self._executor
+
+    def shutdown(self) -> None:
+        if self._executor is not None and self._owns_executor:
+            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._executor = None
+
+    def submit(
+        self, model_id: int, dataset: dict[str, Any], run_inline: bool = False
+    ) -> dict[str, Any]:
+        model = self._models.get(model_id)
+        integration = self._integrations.get(model["integration"])
+        integration.ensure_ready(Capability.TRAIN)
+        for key in ("symbol", "timeframe", "adapter_id"):
+            if not dataset.get(key):
+                raise ValueError(f"dataset.{key} is required")
+        Timeframe(dataset["timeframe"])
+        self._data.get(dataset["adapter_id"])  # KeyError if unknown
+        now = utc_iso(self._clock.now())
+        with self._db.transaction() as conn:
+            cur = conn.execute(
+                "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) VALUES(?,?,?,?)",
+                (model_id, "queued", json.dumps(dataset), now),
+            )
+            job_id = cur.lastrowid
+        if run_inline:
+            self._run(job_id)
+        else:
+            self._pool().submit(self._run, job_id)
+        return self.get_job(job_id)
+
+    def _update_job(self, job_id: int, **fields: Any) -> None:
+        cols = ", ".join(f"{k}=?" for k in fields)
+        with self._db.transaction() as conn:
+            conn.execute(
+                f"UPDATE ai_training_jobs SET {cols} WHERE id=?", (*fields.values(), job_id)
+            )
+
+    def _run(self, job_id: int) -> None:
+        job = self.get_job(job_id)
+        model = self._models.get(job["model_id"])
+        integration = self._integrations.get(model["integration"])
+        spec = job["dataset"]
+        self._update_job(job_id, status="running", started_at=utc_iso(self._clock.now()))
+        self._models.set_status(model["id"], "training")
+        try:
+            adapter = self._data.get(spec["adapter_id"])
+            start = datetime.fromisoformat(spec["start"]) if spec.get("start") else None
+            end = datetime.fromisoformat(spec["end"]) if spec.get("end") else None
+            candles = adapter.fetch_candles(
+                spec["symbol"], Timeframe(spec["timeframe"]), start, end
+            )
+            if not candles:
+                raise ValueError("dataset is empty")
+            dataset = TrainingDataset(
+                market_id=model["market_id"] or "",
+                symbol=spec["symbol"],
+                timeframe=spec["timeframe"],
+                adapter_id=spec["adapter_id"],
+                candles=tuple(candles),
+            )
+            result = integration.train(model["params"], dataset)
+        except Exception as exc:  # job failure is recorded, never hidden
+            log.exception("training job %s failed", job_id)
+            self._update_job(
+                job_id, status="failed", error=str(exc), finished_at=utc_iso(self._clock.now())
+            )
+            self._models.set_status(model["id"], "failed")
+            return
+        self._update_job(
+            job_id,
+            status="succeeded",
+            metrics=json.dumps(result.metrics),
+            finished_at=utc_iso(self._clock.now()),
+        )
+        self._models.set_status(
+            model["id"], "trained", metrics=result.metrics, artifact_path=result.artifact_path
+        )
+
+    def get_job(self, job_id: int) -> dict[str, Any]:
+        with self._db.connection() as conn:
+            row = conn.execute("SELECT * FROM ai_training_jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"training job {job_id} not found")
+        return _job_row(row)
+
+    def list_jobs(self, model_id: int | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM ai_training_jobs"
+        args: tuple[Any, ...] = ()
+        if model_id is not None:
+            sql += " WHERE model_id=?"
+            args = (model_id,)
+        with self._db.connection() as conn:
+            rows = conn.execute(sql + " ORDER BY id DESC", args).fetchall()
+        return [_job_row(r) for r in rows]
+
+
+__all__ = [
+    "IntegrationRegistry",
+    "IntegrationUnavailableError",
+    "ModelRegistry",
+    "TrainingService",
+]

@@ -1,0 +1,20 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+
+from alodbe.api.deps import get_engine, get_services
+from alodbe.services import Services
+
+router = APIRouter(prefix="/api/markets", tags=["markets"])
+Svc = Annotated[Services, Depends(get_services)]
+
+
+@router.get("")
+def list_markets(services: Svc) -> list[dict]:
+    now = services.clock.now()
+    return [e.describe(now) for e in services.markets.all()]
+
+
+@router.get("/{market_id}")
+def get_market(market_id: str, services: Svc) -> dict:
+    return get_engine(services, market_id).describe(services.clock.now())

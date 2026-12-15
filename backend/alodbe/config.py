@@ -1,0 +1,65 @@
+"""Application settings loaded from environment variables (prefix ``ALODBE_``).
+
+No secrets live in code. API keys, if ever needed, are read from the environment
+or a local ``.env`` file that is git-ignored.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+DEFAULT_PORT = 8710
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_ROOT.parent
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str = "127.0.0.1"
+    port: int = DEFAULT_PORT
+    log_level: str = "INFO"
+    data_dir: Path = field(default_factory=lambda: REPO_ROOT / "var")
+    db_filename: str = "alodbe.db"
+    frontend_dist: Path = field(default_factory=lambda: REPO_ROOT / "frontend" / "dist")
+    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
+    # Hard rule of FOUNDATION: live order routing does not exist. This flag is read
+    # only to *refuse* startup if someone tries to enable it.
+    live_trading_requested: bool = False
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / self.db_filename
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        data_dir = os.environ.get("ALODBE_DATA_DIR")
+        dist = os.environ.get("ALODBE_FRONTEND_DIST")
+        cors = os.environ.get("ALODBE_CORS_ORIGINS")
+        base = cls()
+        return cls(
+            host=os.environ.get("ALODBE_HOST", base.host),
+            port=int(os.environ.get("ALODBE_PORT", base.port)),
+            log_level=os.environ.get("ALODBE_LOG_LEVEL", base.log_level),
+            data_dir=Path(data_dir) if data_dir else base.data_dir,
+            db_filename=os.environ.get("ALODBE_DB_FILENAME", base.db_filename),
+            frontend_dist=Path(dist) if dist else base.frontend_dist,
+            cors_origins=tuple(o.strip() for o in cors.split(",") if o.strip())
+            if cors
+            else base.cors_origins,
+            live_trading_requested=_env_bool("ALODBE_LIVE_TRADING", False),
+        )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings.from_env()

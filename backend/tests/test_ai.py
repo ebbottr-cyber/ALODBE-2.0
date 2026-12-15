@@ -1,0 +1,122 @@
+from statistics import fmean
+
+import pytest
+
+from alodbe.ai.contracts import (
+    AIIntegration,
+    Capability,
+    IntegrationDescriptor,
+    IntegrationStatus,
+    IntegrationUnavailableError,
+    TrainingResult,
+)
+from alodbe.ai.registry import IntegrationRegistry
+from alodbe.services import build_services
+
+EXPECTED = {"freqai", "lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
+
+
+def test_catalog_contains_all_eight_and_none_claims_ready(services):
+    items = services.integrations.all()
+    assert {i.descriptor.id for i in items} == EXPECTED
+    for i in items:
+        assert i.adapter_implemented is False
+        assert i.status() is not IntegrationStatus.READY
+        expected = (
+            IntegrationStatus.INSTALLED_ADAPTER_PENDING
+            if i.package_installed()
+            else IntegrationStatus.NOT_INSTALLED
+        )
+        assert i.status() is expected
+
+
+def test_training_refused_for_unavailable_integration(services):
+    m = services.models.register("lgbm-bist", "lightgbm", "bist", {})
+    with pytest.raises(IntegrationUnavailableError):
+        services.training.submit(
+            m["id"], {"adapter_id": "csv", "symbol": "X", "timeframe": "1d"}, run_inline=True
+        )
+    assert services.training.list_jobs() == []
+    assert services.models.get(m["id"])["metrics"] is None
+
+
+def test_model_versions_increment(services):
+    a = services.models.register("m", "river", None, {"a": 1})
+    b = services.models.register("m", "river", None, {"a": 2})
+    assert (a["version"], b["version"]) == (1, 2)
+    with pytest.raises(KeyError):
+        services.models.register("m", "does-not-exist", None, {})
+
+
+class _MeanCloseIntegration(AIIntegration):
+    """Test-only integration: 'trains' by computing the mean close of the real CSV rows."""
+
+    descriptor = IntegrationDescriptor(
+        id="test-mean",
+        name="Test mean",
+        role="test",
+        python_modules=("json",),
+        install_hint="",
+        capabilities=(Capability.TRAIN,),
+        license="n/a",
+    )
+    adapter_implemented = True
+
+    def train(self, params, dataset):
+        if params.get("fail"):
+            raise RuntimeError("requested failure")
+        closes = [float(c.close) for c in dataset.candles]
+        return TrainingResult(metrics={"rows": len(closes), "mean_close": fmean(closes)})
+
+
+def test_training_pipeline_end_to_end_with_test_integration(settings, clock):
+    csv_dir = settings.data_dir / "csv"
+    csv_dir.mkdir(parents=True)
+    (csv_dir / "AAPL_1d.csv").write_text(
+        "open_time,open,high,low,close,volume\n"
+        "2026-01-01T00:00:00Z,1,3,1,2,10\n"
+        "2026-01-02T00:00:00Z,2,5,2,4,10\n"
+    )
+    svc = build_services(
+        settings, clock=clock, integrations=IntegrationRegistry([_MeanCloseIntegration()])
+    )
+    try:
+        m = svc.models.register("mean", "test-mean", "nasdaq", {})
+        job = svc.training.submit(
+            m["id"], {"adapter_id": "csv", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
+        )
+        job = svc.training.get_job(job["id"])
+        assert job["status"] == "succeeded"
+        assert job["metrics"] == {"rows": 2, "mean_close": 3.0}
+        assert svc.models.get(m["id"])["status"] == "trained"
+
+        bad = svc.models.register("mean-fail", "test-mean", "nasdaq", {"fail": True})
+        job = svc.training.submit(
+            bad["id"], {"adapter_id": "csv", "symbol": "AAPL", "timeframe": "1d"}, run_inline=True
+        )
+        job = svc.training.get_job(job["id"])
+        assert job["status"] == "failed" and "requested failure" in job["error"]
+        assert svc.models.get(bad["id"])["status"] == "failed"
+        assert svc.models.get(bad["id"])["metrics"] is None
+
+        missing = svc.training.submit(
+            m["id"], {"adapter_id": "csv", "symbol": "MSFT", "timeframe": "1d"}, run_inline=True
+        )
+        assert svc.training.get_job(missing["id"])["status"] == "failed"
+    finally:
+        svc.close()
+
+
+def test_background_training_executor(settings, clock):
+    csv_dir = settings.data_dir / "csv"
+    csv_dir.mkdir(parents=True)
+    (csv_dir / "A_1h.csv").write_text(
+        "open_time,open,high,low,close,volume\n2026-01-01T00:00:00Z,1,1,1,1,1\n"
+    )
+    svc = build_services(
+        settings, clock=clock, integrations=IntegrationRegistry([_MeanCloseIntegration()])
+    )
+    m = svc.models.register("bg", "test-mean", None, {})
+    job = svc.training.submit(m["id"], {"adapter_id": "csv", "symbol": "A", "timeframe": "1h"})
+    svc.close()  # waits for the worker
+    assert svc.training.get_job(job["id"])["status"] == "succeeded"

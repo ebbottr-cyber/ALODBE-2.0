@@ -1,0 +1,79 @@
+export interface HealthDetailed {
+  status: "ok" | "degraded";
+  foundation: string;
+  version: string;
+  time: string;
+  uptime_seconds: number;
+  checks: Record<string, "ok" | "fail">;
+  trading_mode: "paper";
+  live_trading_enabled: boolean;
+  kill_switch_active: boolean;
+  database: { ok: boolean; journal_mode?: string; schema_version?: number; error?: string };
+  markets: { id: string; state: string; session_open_now: boolean }[];
+  data_sources: { id: string; state: string; detail: string }[];
+  ai_integrations: { id: string; status: string }[];
+  ai_integrations_ready: number;
+  ai_office: string;
+  runtime: { python: string; platform: string; port: number };
+}
+
+export interface Market {
+  id: string;
+  name: string;
+  asset_class: string;
+  quote_currency: string;
+  timezone: string;
+  is_24_7: boolean;
+  session: { open: string; close: string; weekdays: number[] } | null;
+  session_open_now: boolean;
+  supports_short: boolean;
+  max_leverage: string;
+  state: string;
+  live_trading: false;
+  data_sources: string[];
+  notes: string[];
+}
+
+export interface RiskLimits {
+  trading_enabled: boolean;
+  max_order_notional: string;
+  max_position_notional: string;
+  max_leverage: string;
+  max_open_positions: number;
+  max_daily_loss: string;
+  allow_short: boolean;
+  enforce_session: boolean;
+}
+
+export interface RiskOverview {
+  kill_switch_active: boolean;
+  limits: Record<string, RiskLimits>;
+}
+
+export interface PaperAccount {
+  id: number;
+  name: string;
+  market_id: string;
+  currency: string;
+  initial_cash: string;
+  cash: string;
+  fee_bps: string;
+  equity: string;
+  gross_exposure: string;
+  open_positions: number;
+  marking: string;
+  created_at: string;
+}
+
+export interface AIIntegration {
+  id: string;
+  name: string;
+  role: string;
+  status: "not_installed" | "installed_adapter_pending" | "ready";
+  package_installed: boolean;
+  adapter_implemented: boolean;
+  install_hint: string;
+  capabilities: string[];
+  license: string;
+  notes: string[];
+}

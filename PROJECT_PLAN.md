@@ -1,0 +1,46 @@
+# ALODBE 2.0 — Proje Planı
+
+## Aşama 1 — FOUNDATION V2.0.001 (bu teslimat)
+
+| # | Kapsam | Durum |
+|---|---|---|
+| 1 | Klasör mimarisi | Tamam |
+| 2 | Backend (FastAPI, :8710) + Frontend (React/TS/Vite PWA) başlangıcı | Tamam, testli |
+| 3 | 6 piyasa için bağımsız motor sözleşmeleri | Tamam, testli (veri adaptörü bağlı değil) |
+| 4 | Merkezi risk yönetimi + kill switch | Tamam, testli |
+| 5 | Paper trading defteri | Tamam, testli (yalnızca market emir) |
+| 6 | Veri kaynağı ortak arayüzü | Tamam; tek somut adaptör: yerel CSV |
+| 7 | AI model kayıt ve eğitim altyapısı | Altyapı tamam, testli; ML adaptörleri yok |
+| 8 | Sistem sağlık API'si | Tamam, testli |
+| 9 | README, AGENTS, CLAUDE, PROJECT_PLAN, .gitignore | Tamam |
+| 10 | Otomatik test altyapısı (pytest, vitest, CI) | Tamam |
+
+### Bilinen eksikler (bilerek bu aşamaya alınmadı)
+
+* **Canlı/ücretsiz piyasa veri adaptörü yok.** Binance public REST, Solana RPC/DEX,
+  BIST/NASDAQ/NYSE/XETRA için ücretsiz kaynaklar sonraki aşamada. Bu yüzden tüm motorlar
+  `no_data_source` durumundadır.
+* **Paper değerleme** son dolum fiyatıyla yapılır; canlı mark fiyatı yok.
+* **Limit/stop emirleri yok**; yalnızca market emir (fiyat çağıran tarafından verilir,
+  `price_source` zorunlu).
+* **Borsa tatil takvimleri yok**; yalnızca hafta içi normal seans saatleri kontrol edilir.
+  Açılış/kapanış müzayedeleri ve yarım günler modellenmedi.
+* **Futures** nakit-defter modeliyle simüle edilir: funding, likidasyon, marj kademeleri yok.
+* **BEALOD**: kayma (slippage), likidite havuzu, DEX ücreti modeli yok.
+* **AI Academy**: 8 entegrasyonun hiçbirinde gerçek train/predict adaptörü yok; hepsi
+  `not_installed` veya `installed_adapter_pending` görünür ve eğitim isteği 409 döner.
+* **AI ofis köprüsü**: yalnızca sözleşme; taşıma katmanı yok (`not_connected`).
+* **Kimlik doğrulama yok**: backend varsayılan olarak yalnızca `127.0.0.1` dinler.
+  VPS'te dışa açmadan önce auth + TLS reverse proxy gerekir.
+* Windows Server 2022 üzerinde fiilen çalıştırılmadı; CI matrisi Windows'ta backend testlerini
+  koşacak şekilde ayarlandı (ilk push'ta doğrulanacak).
+
+## Aşama 2 — önerilen (kullanıcı onayı olmadan başlanmaz)
+
+1. Ücretsiz veri adaptörleri (önce Binance Futures public REST/WebSocket, sonra diğerleri).
+2. Canlı mark fiyatı ile paper değerleme, limit/stop emirler.
+3. Borsa takvimleri (BIST, NYSE/NASDAQ, XETRA).
+4. İlk gerçek AI adaptörü (öneri: LightGBM veya River) + gerçek veriyle değerlendirme.
+5. VectorBT backtest adaptörü.
+6. Kimlik doğrulama, Windows servis kurulumu (VPS kurulumu ayrı onayla).
+7. Mevcut AI ofisin `DecisionSupportBridge` ile bağlanması.

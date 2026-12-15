@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alodbe"
+version = "2.0.1"
+description = "ALODBE 2.0 - multi-market, AI-assisted trading terminal (paper trading only)"
+readme = "../README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+# Runtime dependencies are intentionally minimal. Heavy ML stacks are optional extras.
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30",
+    "pydantic>=2.7,<3.0",
+    "tzdata>=2024.1",  # zoneinfo data; required on Windows Server
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.6"]
+# Optional AI Academy stacks. None of them is required at runtime.
+ai-lightgbm = ["lightgbm>=4.3"]
+ai-river = ["river>=0.21"]
+ai-torch = ["torch>=2.3"]
+ai-vectorbt = ["vectorbt>=0.26"]
+ai-qlib = ["pyqlib>=0.9"]
+ai-rl = ["gymnasium>=0.29", "stable-baselines3>=2.3"]
+ai-nautilus = ["nautilus_trader>=1.190"]
+# FreqAI ships inside freqtrade; install freqtrade separately if needed.
+
+[project.scripts]
+alodbe = "alodbe.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["alodbe*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

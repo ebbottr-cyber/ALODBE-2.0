@@ -1,0 +1,195 @@
+"""SQLite (WAL) access layer.
+
+* One database file owned by ALODBE 2.0 (default ``var/alodbe.db``). Legacy databases
+  from older systems are never opened, migrated or deleted.
+* Short-lived connections per unit of work (safe across threads, low memory).
+* Versioned, forward-only schema migrations.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+MIGRATIONS: list[tuple[int, str]] = [
+    (
+        1,
+        """
+        CREATE TABLE settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE risk_limits (
+            market_id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE paper_accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            market_id TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            initial_cash TEXT NOT NULL,
+            cash TEXT NOT NULL,
+            fee_bps TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE paper_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            market_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+            order_type TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            status TEXT NOT NULL,
+            reject_reason TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_paper_orders_account ON paper_orders(account_id);
+
+        CREATE TABLE paper_fills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES paper_orders(id),
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            price TEXT NOT NULL,
+            fee TEXT NOT NULL,
+            realized_pnl TEXT NOT NULL,
+            price_source TEXT NOT NULL,
+            filled_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_paper_fills_account ON paper_fills(account_id, filled_at);
+
+        CREATE TABLE paper_positions (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            symbol TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            avg_price TEXT NOT NULL,
+            last_price TEXT NOT NULL,
+            realized_pnl TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, symbol)
+        );
+
+        CREATE TABLE ai_models (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            integration TEXT NOT NULL,
+            market_id TEXT,
+            version INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            params TEXT NOT NULL,
+            metrics TEXT,
+            artifact_path TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (name, version)
+        );
+
+        CREATE TABLE ai_training_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model_id INTEGER NOT NULL REFERENCES ai_models(id),
+            status TEXT NOT NULL,
+            dataset TEXT NOT NULL,
+            error TEXT,
+            metrics TEXT,
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT
+        );
+        """,
+    ),
+]
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        return conn
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = self._connect()
+        try:
+            mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+            if str(mode).lower() != "wal":
+                raise RuntimeError(f"SQLite WAL mode could not be enabled (got {mode!r})")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT "
+                "(strftime('%Y-%m-%dT%H:%M:%fZ','now')))"
+            )
+            applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+            for version, sql in MIGRATIONS:
+                if version in applied:
+                    continue
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for statement in filter(None, (s.strip() for s in sql.split(";"))):
+                        conn.execute(statement)
+                    conn.execute("INSERT INTO schema_migrations(version) VALUES (?)", (version,))
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+        finally:
+            conn.close()
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Serialized write transaction (BEGIN IMMEDIATE)."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            else:
+                conn.execute("COMMIT")
+        finally:
+            conn.close()
+
+    def health(self) -> dict[str, object]:
+        try:
+            with self.connection() as conn:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                version = conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
+                ).fetchone()[0]
+                integrity = conn.execute("PRAGMA quick_check").fetchone()[0]
+            ok = str(mode).lower() == "wal" and integrity == "ok"
+            return {
+                "ok": ok,
+                "journal_mode": mode,
+                "schema_version": version,
+                "integrity": integrity,
+                "path": str(self.path),
+            }
+        except sqlite3.Error as exc:
+            return {"ok": False, "error": str(exc), "path": str(self.path)}

@@ -1,0 +1,14 @@
+{
+  "name": "ALODBE 2.0 Trading Terminal",
+  "short_name": "ALODBE",
+  "description": "Çoklu piyasa, AI destekli trading terminali (yalnızca paper trading)",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

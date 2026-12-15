@@ -1,0 +1,68 @@
+"""Service container: wires the modules together once per app instance."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
+from alodbe.config import Settings
+from alodbe.core.clock import Clock, SystemClock
+from alodbe.core.db import Database
+from alodbe.data.csv_adapter import CsvFileAdapter
+from alodbe.data.registry import DataSourceRegistry
+from alodbe.markets.registry import MARKET_IDS, MarketRegistry
+from alodbe.office.bridge import DecisionSupportBridge, UnconnectedOfficeBridge
+from alodbe.paper.ledger import PaperLedger
+from alodbe.risk.manager import RiskManager
+
+
+@dataclass
+class Services:
+    settings: Settings
+    clock: Clock
+    db: Database
+    data_sources: DataSourceRegistry
+    markets: MarketRegistry
+    risk: RiskManager
+    ledger: PaperLedger
+    integrations: IntegrationRegistry
+    models: ModelRegistry
+    training: TrainingService
+    office: DecisionSupportBridge
+    started_monotonic: float = field(default_factory=time.monotonic)
+
+    def close(self) -> None:
+        self.training.shutdown()
+
+
+def build_services(
+    settings: Settings,
+    clock: Clock | None = None,
+    integrations: IntegrationRegistry | None = None,
+) -> Services:
+    clock = clock or SystemClock()
+    db = Database(settings.db_path)
+    db.initialize()
+    data_sources = DataSourceRegistry()
+    # Local CSV directory: free, offline, user-supplied data. Empty until files are added.
+    data_sources.register(CsvFileAdapter(settings.data_dir / "csv", markets=MARKET_IDS))
+    markets = MarketRegistry(data_sources)
+    risk = RiskManager(db, clock)
+    ledger = PaperLedger(db, risk, clock)
+    integrations = integrations or IntegrationRegistry()
+    models = ModelRegistry(db, integrations, clock)
+    training = TrainingService(db, models, integrations, data_sources, clock)
+    return Services(
+        settings=settings,
+        clock=clock,
+        db=db,
+        data_sources=data_sources,
+        markets=markets,
+        risk=risk,
+        ledger=ledger,
+        integrations=integrations,
+        models=models,
+        training=training,
+        office=UnconnectedOfficeBridge(),
+    )

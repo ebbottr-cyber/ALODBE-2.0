@@ -133,3 +133,29 @@ def test_background_training_executor(settings, clock):
     job = svc.training.submit(m["id"], {"adapter_id": "csv", "symbol": "A", "timeframe": "1h"})
     svc.close()  # waits for the worker
     assert svc.training.get_job(job["id"])["status"] == "succeeded"
+
+
+def test_training_records_quality_and_rejects_gaps(settings, clock):
+    csv_dir = settings.data_dir / "csv" / "nasdaq"
+    csv_dir.mkdir(parents=True)
+    (csv_dir / "ABC_5m.csv").write_text(
+        "open_time,open,high,low,close,volume\n"
+        "2026-01-05T15:00:00Z,1,1,1,1,1\n"
+        "2026-01-05T15:10:00Z,1,1,1,1,1\n"
+    )
+    svc = build_services(
+        settings, clock=clock, integrations=IntegrationRegistry([_MeanCloseIntegration()])
+    )
+    try:
+        model = svc.models.register("quality", "test-mean", "nasdaq", {})
+        job = svc.training.submit(
+            model["id"],
+            {"adapter_id": "csv_nasdaq", "symbol": "ABC", "timeframe": "5m"},
+            run_inline=True,
+        )
+        assert job["status"] == "failed"
+        assert job["error"] == "dataset_gap_review_required"
+        assert job["dataset"]["quality"]["candidate_missing_bars"] == 1
+        assert svc.models.get(model["id"])["metrics"] is None
+    finally:
+        svc.close()

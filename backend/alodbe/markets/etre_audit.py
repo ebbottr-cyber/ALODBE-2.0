@@ -84,8 +84,7 @@ def audit_runtime(root: Path, now: datetime) -> dict:
                 (ACCOUNT, midnight, stamp),
             ).fetchone()[0]
             openings = conn.execute(
-                "SELECT equity FROM equity_snapshots WHERE account_id=? AND created_at=? "
-                "LIMIT 2",
+                "SELECT equity FROM equity_snapshots WHERE account_id=? AND created_at=? LIMIT 2",
                 (ACCOUNT, midnight),
             ).fetchall()
             other_flows = conn.execute(

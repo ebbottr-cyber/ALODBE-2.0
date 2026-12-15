@@ -272,3 +272,32 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   further work. Qlib is not yet implemented.
 - CI installs real LightGBM/River packages and requires library tests on both
   Windows and Ubuntu. Fixture snapshot round-trip and corruption tests added.
+
+
+### V2.0.006-A — Qlib research training
+
+- Use Microsoft Qlib 0.9.7's DataHandlerLP, DatasetH and LinearModel (ridge,
+  alpha 0.01, intercept, no validation fitting). Convert only the selected
+  local equity data's purged chronological partitions into a Qlib in-memory
+  frame. Check exact row timestamps and feature schema for each partition.
+  No qlib.init, remote datasets, calendar downloads, MLflow runs or global
+  data provider configuration are required by this adapter.
+- Same bounded daily feature schema, split and baseline comparison as
+  LightGBM/River. Clip ridge regression scores to [0,1] for direction
+  classification and squared-error evaluation; these are NOT calibrated
+  probabilities. Qlib is a distinct simple research baseline, not proof of
+  superior performance or the full Qlib factor/backtesting pipeline.
+- Store frozen coefficients and intercept as a checksummed JSON research
+  snapshot. No pickle, artifact loading in the trading runtime, prediction API
+  or automatic execution. Academy exposes the TRAIN operation only.
+- Optional dependencies: pyqlib 0.9.7 (official CPython 3.12 Windows/Linux
+  wheels), pandas 2.x, scikit-learn and threadpoolctl. Dedicated CI virtual
+  environment tests the actual Qlib library and snapshot score reproduction.
+  Restrict numerical fit/predict thread pools to one thread; actual VPS
+  memory and dependency compatibility still require measured validation.
+- Source API references:
+  https://github.com/microsoft/qlib/blob/v0.9.7/qlib/data/dataset/handler.py
+  https://github.com/microsoft/qlib/blob/v0.9.7/qlib/contrib/model/linear.py
+  https://pypi.org/project/pyqlib/0.9.7/
+- No old service changes, no actual market-data training, no model promotion
+  or real orders. FreqAI remains removed; ETRE and BEALOD stay unchanged.

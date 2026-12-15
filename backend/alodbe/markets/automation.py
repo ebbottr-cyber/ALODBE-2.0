@@ -1,46 +1,48 @@
-"""Honest per-market automatic Paper status. Nothing here starts or claims a running bot.
+"""Honest per-market automatic Paper status, read from the real worker.
 
-Automatic Paper trading needs, per market: a server-owned fresh execution quote source,
-a strategy wired to a scheduler, and the central risk path. Each missing link is listed
-as a blocker; a market is ``RUNNING`` only if no blocker remains (none does today).
+``auto_paper`` is the worker state (STOPPED, WARMUP, READY, AUTO_PAPER_RUNNING, HOLD,
+RISK_STOP, DATA_STALE, BLOCKED, ERROR). A market whose execution chain has a missing
+link (quote source, signal contract, account) is BLOCKED with that link named, even
+before activation; AUTO_PAPER_RUNNING only comes from a completed worker cycle.
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
-from alodbe.markets.base import AssetClass, MarketEngine
-
-STRATEGIES = {
-    "binance_futures": "ETRE external worker (strategy runs outside ALODBE)",
-    "bealod_solana": "BEALOD SMA3/5 observation strategy (V131 parity, max 5 positions)",
-}
-EQUITY_STRATEGY = "SMA20/50 daily research replay (research only)"
+from alodbe.auto.academy import feedback_count
+from alodbe.auto.worker import AutoPaperWorker
+from alodbe.markets.base import MarketEngine
 
 
 def market_automation(
     engine: MarketEngine,
     *,
-    quote_configured: bool,
-    bealod: dict,
+    worker: AutoPaperWorker,
     champion: dict | None = None,
+    account: dict | None = None,
 ) -> dict:
-    blockers: list[str] = []
-    if engine.id == "binance_futures":
-        blockers += ["execution_managed_by_external_etre", "etre_central_risk_not_linked"]
-    elif engine.id == "bealod_solana":
-        if not bealod.get("worker_running"):
-            blockers.append("bealod_observation_scan_not_running")
-        blockers += ["bealod_size_quote_provider_missing", "bealod_paper_cycle_not_scheduled"]
-    elif engine.spec.asset_class is AssetClass.EQUITY:
-        if not quote_configured:
-            blockers.append("execution_quote_source_not_configured")
-        blockers.append("equity_auto_paper_scheduler_not_implemented")
-    state = "RUNNING" if not blockers else "BLOCKED"
+    status = worker.status()
+    blockers: list[str] = list(worker.automation.blockers())
+    preflight = blockers[0] if blockers else None
+    state = status["state"]
+    if not status["enabled"]:
+        state = "BLOCKED" if preflight else "STOPPED"
+        if not preflight:
+            blockers.append("operator_activation_required")
+    elif state in ("BLOCKED", "ERROR") and status["reason"] and status["reason"] not in blockers:
+        blockers.append(status["reason"])
+    last_no_trade = next(
+        (e for e in worker.events(20) if e["kind"] in ("no_trade", "reconciliation", "error")),
+        None,
+    )
     result: dict[str, Any] = {
         "auto_paper": state,
         "blockers": blockers,
-        "strategy": STRATEGIES.get(engine.id, EQUITY_STRATEGY),
+        "strategy": worker.automation.strategy_id,
+        "worker": status,
+        "ai_model": status["ai_model"],
         # Research champion chosen by an operator; it never places or sizes orders.
         "promoted_ai_model": (
             {"model_id": champion["model_id"], "promoted_at": champion["promoted_at"]}
@@ -48,8 +50,40 @@ def market_automation(
             else None
         ),
         "model_promotion_requires_operator": True,
+        "no_trade_reason": (
+            last_no_trade["detail"].get("reason") if last_no_trade else status["reason"]
+        ),
+        "academy_feedback_count": feedback_count(worker.db, engine.id),
+        "history": _history(worker, engine.id),
+        "auto_account": None,
     }
+    if account is not None:
+        result["auto_account"] = {
+            "id": account["id"],
+            "currency": account["currency"],
+            "cash": account["cash"],
+            "equity": account["equity"],
+            "daily_pnl": account["daily_pnl"],
+            "total_pnl": str(Decimal(account["equity"]) - Decimal(account["initial_cash"])),
+            "open_positions": account["open_positions"],
+            "drawdown_pct": account["drawdown_pct"],
+        }
     return result
+
+
+def _history(worker: AutoPaperWorker, market_id: str) -> dict:
+    """Closed automatic Paper trades of this market (fixture runs included, labelled)."""
+    with worker.db.connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n, MAX(closed_at) AS last FROM auto_paper_trades "
+            "WHERE market_id=? AND status='closed'",
+            (market_id,),
+        ).fetchone()
+        open_n = conn.execute(
+            "SELECT COUNT(*) FROM auto_paper_trades WHERE market_id=? AND status='open'",
+            (market_id,),
+        ).fetchone()[0]
+    return {"closed_trades": row["n"], "last_closed_at": row["last"], "open_trades": open_n}
 
 
 __all__ = ["market_automation"]

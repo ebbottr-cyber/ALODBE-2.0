@@ -372,9 +372,54 @@ export interface TerminalMarket {
     max_drawdown_pct: string;
     max_open_positions: number;
   };
-  auto_paper: "RUNNING" | "BLOCKED";
+  auto_paper: AutoPaperState;
   blockers: string[];
   strategy: string;
-  promoted_ai_model: string | null;
+  worker: AutoPaperWorkerStatus;
+  ai_model: { status: "MODEL_NOT_CONNECTED" | "MODEL_PROMOTED_INFERENCE_NOT_CONNECTED"; model_id?: number };
+  promoted_ai_model: { model_id: number; promoted_at: string } | null;
   model_promotion_requires_operator: true;
+  no_trade_reason: string | null;
+  academy_feedback_count: number;
+  history: { closed_trades: number; last_closed_at: string | null; open_trades: number };
+  auto_account: {
+    id: number;
+    currency: string;
+    cash: string;
+    equity: string;
+    daily_pnl: string | null;
+    total_pnl: string;
+    open_positions: number;
+    drawdown_pct: string;
+  } | null;
+}
+
+export type AutoPaperState =
+  | "STOPPED"
+  | "WARMUP"
+  | "READY"
+  | "AUTO_PAPER_RUNNING"
+  | "HOLD"
+  | "RISK_STOP"
+  | "DATA_STALE"
+  | "BLOCKED"
+  | "ERROR";
+
+export interface AutoPaperWorkerStatus {
+  market_id: string;
+  strategy: string;
+  enabled: boolean;
+  thread_alive: boolean;
+  account_id: number | null;
+  state: AutoPaperState;
+  reason: string | null;
+  heartbeat_at: string | null;
+  last_cycle_at: string | null;
+  last_price_at: string | null;
+  last_signal: string | null;
+  last_signal_at: string | null;
+  cycles: number;
+  approved_at: string | null;
+  interval_seconds: number;
+  real_orders_allowed: false;
 }

@@ -1,4 +1,4 @@
-# Windows Server 2022 — V2.0.013 isolated deployment candidate
+# Windows Server 2022 — V2.0.014 isolated deployment candidate
 
 This is a fresh Paper/research terminal deployment, not a migration of active
 bots. Do not stop, replace or delete existing Cyberbot, ETRE or Minimal AI
@@ -24,6 +24,21 @@ and uploads it only after the full-profile Windows installation test passes.
   independently before extracting. A hash/manifest detects corruption, not
   publisher authenticity; this is not a digitally signed installer.
 
+## Read-only VPS preflight (before installing)
+
+From the extracted staging directory, before anything is installed:
+
+```powershell
+& .\scripts\vps_preflight.ps1 -InstallRoot 'C:\ALODBE-2.0' -Port 8710
+```
+
+It only reads: OS build, logical CPUs, Job Object API, total/free RAM (with the
+8 GB AI Office budget kept aside), free disk, that the install root does not
+exist, Python 3.12, that the port is free, current listeners and the clock.
+`-CheckNetwork` adds read-only TCP probes to PyPI. It starts, stops, writes and
+configures nothing. It ends with `PREFLIGHT_PASS` or `PREFLIGHT_FAIL` and the
+failed checks.
+
 ## One install command
 
 Download the artifact from the successful Windows deployment package job,
@@ -41,7 +56,11 @@ Every data source starts **off**. Operator-approved options (all optional):
 |---|---|
 | `-ApproveBinanceObservations` | Public Binance bookTicker reads (no key, no orders) |
 | `-ApproveSolanaObservations` | Public DEX Screener reads (no key, no wallet) |
-| `-BealodWatchlist 'mint1,mint2'` | BEALOD watch list (needs Solana approval) |
+| `-BealodWatchlist 'mint:pool:quoteMint,...'` | BEALOD watch list, at most 10 (needs Solana approval) |
+| `-ApproveBealodSizeQuotes` | Public Jupiter sized quotes + Solana RPC slot time for BEALOD auto paper (needs Solana approval) |
+| `-QuoteFeedMarkets 'bist,xetra'` | Equity markets with a licensed operator quote file at `var\feeds\<market>\quotes.json` |
+| `-AutoPaperUniverse 'bist=THYAO,ASELS;nasdaq=AAPL'` | Equity symbols the auto paper workers may trade |
+| `-EtreSignalFile 'C:\...\signal.json'` | ETRE signal contract file (`alodbe.etre_signal.v1`) for Binance auto paper |
 | `-BealodAutoScan` | Background BEALOD observation scan (needs approval + watchlist) |
 | `-OfficeHealthPort 8443 -OfficeCaFile 'C:\...\ca.pem'` | Existing AI Office HTTPS loopback health probe |
 | `-OfficeReadToken` | Prompts (hidden input) for the AI Office read token; stored with DPAPI only |
@@ -56,6 +75,17 @@ operator token. Office access is limited to `GET /api/office/snapshot`.
 The full profile installs all seven research/simulation libraries in a fresh
 private venv. Profile core installs the core runtime only. There is no
 automatic fallback from a failed full installation to core.
+
+### Automatic Paper trading
+
+Installing or configuring a source never starts trading. Each market's worker
+trades only Paper money and only after an operator activates it in the panel
+(or `POST /api/auto-paper/<market>/activate` with the confirmation text
+`AUTO PAPER <market> <account id>` and a note). Without a verified source a
+market stays `BLOCKED` and names the missing link, for example
+`etre_signal_contract_not_published`, `operator_quote_feed_missing` or
+`bealod_size_quote_provider_not_configured`. `ALODBE_AUTO_PAPER_AUTOSTART`
+(default off) restarts already-activated workers at backend start.
 
 ### V131 history
 
@@ -79,15 +109,16 @@ Writes nothing and starts nothing. Checks the manifest hashes, the receipt
 (`real_orders_allowed: false`), the DPAPI operator token, `operator-config.json`,
 `pip check`, and (full profile) imports of all research libraries with CPU-only
 torch. If the backend is running it also checks that anonymous API calls get
-401, the database identity and `real_orders_allowed: false`. Ends with
-`VERIFY_PASS`.
+401, the database identity, `real_orders_allowed: false` and reports the state,
+reason and blocker of all six auto paper workers (read-only; nothing is
+activated). Ends with `VERIFY_PASS`.
 
 ## Change approved sources later
 
 Stop the backend, then (switches left out are turned off):
 
 ```powershell
-& 'C:\ALODBE-2.0\scripts\configure_windows.ps1' -ApproveSolanaObservations -BealodWatchlist '<mint>' -KeepOfficeReadToken -OfficeHealthPort 8443 -OfficeCaFile '<ca.pem>'
+& 'C:\ALODBE-2.0\scripts\configure_windows.ps1' -ApproveSolanaObservations -BealodWatchlist '<mint>:<pool>:<quoteMint>' -KeepOfficeReadToken -OfficeHealthPort 8443 -OfficeCaFile '<ca.pem>'
 ```
 
 ## Start and stop
@@ -119,7 +150,10 @@ time and is admitted only when measured free RAM is at least
 `ALODBE_RESEARCH_MIN_RAM_MIB` (2048) and used RAM is below 85 %. Training runs in
 a child process killed at `ALODBE_TRAINING_MAX_RSS_MIB` (4096 MiB peak) or
 `ALODBE_TRAINING_TIMEOUT_S` (3600 s), and stopped if free RAM falls below half
-the admission minimum. These are measured on the VPS at run time; RAM is not
+the admission minimum. On Windows the training child runs inside a Job Object
+with a process memory limit, kill-on-close and no breakaway, so the whole
+process tree is bounded and terminated together; if the Job Object cannot be
+created the job fails closed (`worker_job_object_unavailable`). These are measured on the VPS at run time; RAM is not
 assumed. The AI Office's 8 GB is not reserved by ALODBE — the admission gate
 only refuses new work when the host is short of memory.
 
@@ -138,6 +172,15 @@ Rollback (nothing else was changed, so this restores the previous state):
    `Rename-Item 'C:\ALODBE-2.0' 'C:\ALODBE-2.0.rolled-back'`.
 3. Old services, ports, scheduled tasks and databases were never modified;
    nothing has to be restored. Do not delete legacy directories.
+
+Rolling back from V2.0.014 to an earlier ALODBE 2.0 install: V2.0.014 is
+installed into a **new** directory, so the V2.0.013 directory and its
+database stay untouched. Stop the V2.0.014 backend and start the old one again
+with its own `start_windows.ps1`. Do not point an older version at a V2.0.014
+database: migration 8 is not reversible, and the older code refuses a newer
+schema. An operator-config.json from V2.0.013 (schema v1) is upgraded in memory
+with every new source off; a mint-only BEALOD watchlist must be reconfigured
+as `mint:pool:quoteMint` entries.
 
 A successful install does not activate any automatic paper strategy or live
 order path. Per-market automatic Paper status and its blockers are shown on the

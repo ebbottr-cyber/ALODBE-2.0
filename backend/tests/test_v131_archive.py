@@ -173,3 +173,76 @@ def test_source_changing_during_copy_is_refused(tmp_path, monkeypatch):
     with pytest.raises(DataSourceError, match="v131_source_changing_during_copy"):
         create_snapshot(source, tmp_path / "new")
     assert not (tmp_path / "new" / "history" / "v131.sqlite3").exists()
+
+
+def _crash_at(monkeypatch, nth_link):
+    """Simulate a process crash at the n-th os.link of a publication."""
+    import alodbe.data.v131_archive as archive
+
+    real = archive.os.link
+    calls = {"n": 0}
+
+    def link(src, dst):
+        calls["n"] += 1
+        if calls["n"] == nth_link:
+            raise KeyboardInterrupt("simulated crash")
+        return real(src, dst)
+
+    monkeypatch.setattr(archive.os, "link", link)
+
+
+def test_crash_after_snapshot_link_is_recovered_without_overwrite(source, tmp_path, monkeypatch):
+    from alodbe.data.v131_archive import recover_publication, verify_publication
+
+    data = tmp_path / "new"
+    # Links: 1 = pending report, 2 = snapshot, 3 = final report.
+    _crash_at(monkeypatch, 3)
+    with pytest.raises(KeyboardInterrupt):
+        create_snapshot(source, data)
+    monkeypatch.undo()
+    history = data / "history"
+    assert (history / "v131.sqlite3").exists() and not (history / "v131.report.json").exists()
+    snapshot_hash = hashlib.sha256((history / "v131.sqlite3").read_bytes()).hexdigest()
+    assert recover_publication(data) == "REPORT_RECOVERED"
+    assert verify_publication(data) == "PUBLISHED_VERIFIED"
+    assert hashlib.sha256((history / "v131.sqlite3").read_bytes()).hexdigest() == snapshot_hash
+    with pytest.raises(FileExistsError):
+        create_snapshot(source, data)
+
+
+def test_crash_before_snapshot_link_allows_clean_retry(source, tmp_path, monkeypatch):
+    data = tmp_path / "new"
+    _crash_at(monkeypatch, 2)
+    with pytest.raises(KeyboardInterrupt):
+        create_snapshot(source, data)
+    monkeypatch.undo()
+    history = data / "history"
+    assert not (history / "v131.sqlite3").exists()
+    target = create_snapshot(source, data)  # stale pending set aside, not overwritten
+    assert target.exists()
+    assert any(p.name.startswith("v131.report.json.stale-") for p in history.iterdir())
+
+
+def test_old_half_publish_orphan_report_is_quarantined_not_deleted(source, tmp_path):
+    from alodbe.data.v131_archive import recover_publication
+
+    history = tmp_path / "new" / "history"
+    history.mkdir(parents=True)
+    (history / "v131.report.json").write_text('{"legacy": true}')
+    assert recover_publication(tmp_path / "new") == "ORPHAN_REPORT_QUARANTINED"
+    kept = [p for p in history.iterdir() if p.name.startswith("v131.report.json.orphan-")]
+    assert len(kept) == 1 and kept[0].read_text() == '{"legacy": true}'
+    assert create_snapshot(source, tmp_path / "new").exists()
+
+
+def test_report_hash_mismatch_is_detected(source, tmp_path):
+    from alodbe.data.v131_archive import verify_publication
+
+    target = create_snapshot(source, tmp_path / "new")
+    report = target.parent / "v131.report.json"
+    data = json.loads(report.read_text())
+    data["snapshot_sha256"] = "0" * 64
+    report.chmod(0o644)
+    report.write_text(json.dumps(data))
+    with pytest.raises(DataSourceError, match="v131_snapshot_report_hash_mismatch"):
+        verify_publication(tmp_path / "new")

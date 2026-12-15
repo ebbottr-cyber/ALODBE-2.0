@@ -527,3 +527,23 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   ETRE central-risk link, holiday calendars. Windows install, the combined
   217-package environment and VPS measurements are verified only by the
   Windows CI job/VPS, which have not run for this change.
+
+### V2.0.014 — automatic Paper execution and central risk (local, not yet CI-verified)
+
+- Per-market automatic Paper workers with operator activation, heartbeat,
+  idempotent client keys, restart reconciliation, SL/TP/signal exits, fees,
+  spread, slippage, Binance funding and Academy feedback (fixture runs
+  labelled and excluded from metrics).
+- Sources: ETRE signal file contract, BEALOD Jupiter sized quotes with slot
+  time, licensed operator equity quote files; exchange calendars 2026–2027
+  (not verified against official notices; fail-closed outside coverage).
+- Risk: persisted day-start equity, per-market mark age, side-correct marks,
+  exposure across accounts, post-fee daily loss and drawdown.
+- Training recovery with owner identity/heartbeat; Windows Job Object limit.
+  Stable binomial p-value; explicit promotion chain with integrity check.
+- V131 snapshot publish is crash-safe (pending report, recovery).
+- Build-dependency hash lock (setuptools) and no build isolation.
+- Read-only VPS preflight script.
+- Open: real sources (ETRE contract publication, Jupiter/RPC approval,
+  licensed equity feed) and AI inference are not connected; Windows CI and VPS
+  runtime have not run for this change.

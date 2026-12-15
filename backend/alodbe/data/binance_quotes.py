@@ -18,10 +18,13 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from alodbe.core.clock import Clock
 from alodbe.data.base import DataSourceError
 from alodbe.data.quotes import ExecutionQuote
 
 BOOK_URL = "https://fapi.binance.com/fapi/v1/ticker/bookTicker"
+FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
+MAX_CLOCK_SKEW = timedelta(seconds=2)
 MAX_RESPONSE_BYTES = 64 * 1024
 _SYMBOL = re.compile(r"[A-Z0-9]{2,20}USDT")
 
@@ -31,8 +34,8 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _get_json(symbol: str) -> object:
-    url = BOOK_URL + "?" + urlencode({"symbol": symbol})
+def _get_json(symbol: str, base: str = BOOK_URL, **params: object) -> object:
+    url = base + "?" + urlencode({"symbol": symbol, **params})
     request = Request(url, headers={"Accept": "application/json"}, method="GET")
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     with opener.open(request, timeout=5) as response:
@@ -49,9 +52,11 @@ class BinancePublicQuotes:
         self,
         fetch: Callable[[str], object] = _get_json,
         monotonic: Callable[[], float] = time.monotonic,
+        clock: Clock | None = None,
     ) -> None:
         self._fetch = fetch
         self._monotonic = monotonic
+        self._clock = clock
         self._lock = threading.Lock()
         self._next_request = float("-inf")
 
@@ -94,6 +99,11 @@ class BinancePublicQuotes:
             raise DataSourceError("invalid_binance_quote_payload") from exc
         if not all(v.is_finite() and v > 0 for v in (bid, ask, bid_qty, ask_qty)) or bid > ask:
             raise DataSourceError("invalid_binance_order_book")
+        if self._clock is not None:
+            now = self._clock.now()
+            if observed - now > MAX_CLOCK_SKEW:
+                raise DataSourceError("quote_clock_skew_future")
+            observed = min(observed, now)  # bounded exchange clock lead
         return ExecutionQuote(
             market_id="binance_futures",
             symbol=symbol,
@@ -103,3 +113,58 @@ class BinancePublicQuotes:
             observed_at=observed,
             source_id=self.source_id,
         )
+
+
+class BinanceFundingHistory:
+    """Public USD-M funding-rate history (settled rates only; no account endpoint)."""
+
+    source_id = "binance_usdm_funding_rate"
+
+    def __init__(
+        self,
+        fetch: Callable[..., object] = _get_json,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._fetch = fetch
+        self._monotonic = monotonic
+        self._lock = threading.Lock()
+        self._next_request: dict[str, float] = {}
+
+    def settlements(self, symbol: str, since: datetime) -> list[tuple[datetime, Decimal, Decimal]]:
+        """(funding_time, rate, mark_price) settled after ``since``; at most one call/min."""
+        if not _SYMBOL.fullmatch(symbol) or since.utcoffset() is None:
+            raise DataSourceError("invalid_binance_funding_request")
+        with self._lock:
+            if self._monotonic() < self._next_request.get(symbol, float("-inf")):
+                raise DataSourceError("binance_funding_rate_limited")
+            self._next_request[symbol] = self._monotonic() + 60
+        start = int(since.timestamp() * 1000) + 1
+        try:
+            payload = self._fetch(symbol, FUNDING_URL, startTime=start, limit=100)
+        except HTTPError as exc:
+            if exc.code in (418, 429):
+                with self._lock:
+                    self._next_request[symbol] = self._monotonic() + 600
+            raise DataSourceError(f"binance_http_{exc.code}") from exc
+        except (OSError, ValueError) as exc:
+            raise DataSourceError("binance_funding_unavailable") from exc
+        if not isinstance(payload, list) or len(payload) > 100:
+            raise DataSourceError("invalid_binance_funding_payload")
+        out = []
+        for row in payload:
+            try:
+                if not isinstance(row, dict) or row.get("symbol") != symbol:
+                    raise ValueError("symbol")
+                stamp = row["fundingTime"]
+                if not isinstance(stamp, int) or isinstance(stamp, bool) or stamp <= 0:
+                    raise ValueError("time")
+                rate = Decimal(str(row["fundingRate"]))
+                mark = Decimal(str(row["markPrice"]))
+            except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+                raise DataSourceError("invalid_binance_funding_payload") from exc
+            if not rate.is_finite() or not mark.is_finite() or mark <= 0:
+                raise DataSourceError("invalid_binance_funding_payload")
+            at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=stamp)
+            if at > since:
+                out.append((at, rate, mark))
+        return sorted(out)

@@ -21,17 +21,29 @@ MIN_TEST_ROWS = 40
 
 
 def binomial_p_value(rows: int, accuracy: float, baseline: float) -> float:
-    """P(X >= correct) for X ~ Binomial(rows, baseline): chance the edge is luck."""
-    correct = round(accuracy * rows)
-    if not 0 < baseline < 1:
+    """P(X >= correct) for X ~ Binomial(rows, baseline): chance the edge is luck.
+
+    Numerically stable for any ``rows``: terms are summed in log space
+    (``lgamma`` + log-sum-exp), so no ``comb * p**k`` float overflow or underflow.
+
+    Caveat (documented, not hidden): the test assumes independent rows. Daily
+    time-series predictions are serially dependent, so this p-value is optimistic;
+    it is one gate among several (walk-forward split, baseline gate, operator review).
+    """
+    if rows <= 0 or not math.isfinite(accuracy) or not 0 < baseline < 1:
         return 1.0
-    return min(
-        1.0,
-        sum(
-            math.comb(rows, k) * baseline**k * (1 - baseline) ** (rows - k)
-            for k in range(correct, rows + 1)
-        ),
-    )
+    correct = max(0, min(rows, round(accuracy * rows)))
+    if correct == 0:
+        return 1.0
+    log_p, log_q = math.log(baseline), math.log1p(-baseline)
+    log_n = math.lgamma(rows + 1)
+    terms = [
+        log_n - math.lgamma(k + 1) - math.lgamma(rows - k + 1) + k * log_p + (rows - k) * log_q
+        for k in range(correct, rows + 1)
+    ]
+    peak = max(terms)
+    total = peak + math.log(sum(math.exp(t - peak) for t in terms))
+    return min(1.0, math.exp(total)) if total > -745 else 0.0
 
 
 class PromotionService:
@@ -91,6 +103,7 @@ class PromotionService:
         gate = self.gate(model_id)
         if not gate["passed"]:
             raise ValueError("promotion_gate_failed")
+        artifact = self._training.artifact_metadata(gate["job_id"])
         now = utc_iso(self._clock.now())
         with self._db.transaction() as conn:
             current = self._active(conn, model["market_id"])
@@ -103,7 +116,8 @@ class PromotionService:
                 )
             conn.execute(
                 "INSERT INTO ai_model_promotions(market_id,model_id,job_id,gate,operator_note,"
-                "action,promoted_at) VALUES(?,?,?,?,?,?,?)",
+                "action,promoted_at,previous_promotion_id,artifact_sha256) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     model["market_id"],
                     model_id,
@@ -112,12 +126,37 @@ class PromotionService:
                     note.strip(),
                     "promote",
                     now,
+                    current["id"] if current is not None else None,
+                    artifact["sha256"],
                 ),
             )
         return self.champion(model["market_id"])
 
+    def _verify_restorable(self, row) -> str | None:
+        """Re-check a previous champion before it is restored; None = OK."""
+        try:
+            model = self._models.get(row["model_id"])
+        except KeyError:
+            return "rollback_target_model_missing"
+        if model["status"] != "trained":
+            return "rollback_target_not_trained"
+        try:
+            meta = self._training.artifact_metadata(row["job_id"])
+        except KeyError:
+            return "rollback_target_artifact_missing"
+        if not meta["integrity_verified"]:
+            return "rollback_target_artifact_integrity_failed"
+        if row["artifact_sha256"] is not None and meta["sha256"] != row["artifact_sha256"]:
+            return "rollback_target_artifact_changed"
+        return None
+
     def rollback(self, market_id: str, confirmation: str, note: str) -> dict[str, Any] | None:
-        """Retire the champion and restore the one it superseded (if any)."""
+        """Retire the champion and restore the champion it explicitly replaced.
+
+        The chain is stored (``previous_promotion_id``), so A -> B -> C followed by two
+        rollbacks restores B, then A. The restored model and its artifact are
+        re-verified first; a failed check aborts the rollback with no change.
+        """
         if confirmation != f"ROLLBACK {market_id}":
             raise PermissionError("operator_confirmation_required")
         if not note.strip():
@@ -127,11 +166,16 @@ class PromotionService:
             current = self._active(conn, market_id)
             if current is None:
                 raise ValueError("no_champion_to_roll_back")
-            previous = conn.execute(
-                "SELECT * FROM ai_model_promotions WHERE market_id=? AND id<? "
-                "AND retired_reason='superseded' ORDER BY id DESC LIMIT 1",
-                (market_id, current["id"]),
-            ).fetchone()
+            previous = None
+            if current["previous_promotion_id"] is not None:
+                previous = conn.execute(
+                    "SELECT * FROM ai_model_promotions WHERE id=? AND market_id=?",
+                    (current["previous_promotion_id"], market_id),
+                ).fetchone()
+            if previous is not None:
+                problem = self._verify_restorable(previous)
+                if problem:
+                    raise ValueError(problem)
             conn.execute(
                 "UPDATE ai_model_promotions SET retired_at=?, retired_reason=? WHERE id=?",
                 (now, "rolled_back", current["id"]),
@@ -139,7 +183,8 @@ class PromotionService:
             if previous is not None:
                 conn.execute(
                     "INSERT INTO ai_model_promotions(market_id,model_id,job_id,gate,"
-                    "operator_note,action,promoted_at) VALUES(?,?,?,?,?,?,?)",
+                    "operator_note,action,promoted_at,previous_promotion_id,artifact_sha256) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         market_id,
                         previous["model_id"],
@@ -148,6 +193,9 @@ class PromotionService:
                         note.strip(),
                         "rollback_restore",
                         now,
+                        # The restored champion's own predecessor: the next rollback.
+                        previous["previous_promotion_id"],
+                        previous["artifact_sha256"],
                     ),
                 )
         return self.champion(market_id)

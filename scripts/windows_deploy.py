@@ -25,8 +25,18 @@ SCHEMA = "alodbe.windows_release.v1"
 RUNTIME = "install-receipt.json"
 FULL_EXTRAS = "ai-lightgbm,ai-river,ai-qlib,ai-torch,ai-rl,ai-vectorbt,ai-nautilus"
 FULL_LOCK = "backend/requirements/windows-py312-full.lock"
+BUILD_LOCK = "backend/requirements/windows-py312-build.lock"
 GIB = 1024**3
-OPERATOR_SCHEMA = "alodbe.operator_config.v1"
+OPERATOR_SCHEMA = "alodbe.operator_config.v2"
+LEGACY_OPERATOR_SCHEMA = "alodbe.operator_config.v1"
+EQUITY_MARKETS = ("bist", "nasdaq", "nyse", "xetra")
+UNIVERSE_RE = re.compile(r"(bist|nasdaq|nyse|xetra)=[A-Z0-9][A-Z0-9.\-]{0,19}(,[A-Z0-9][A-Z0-9.\-]{0,19}){0,19}")
+V2_DEFAULTS = {
+    "bealod_size_quotes_approved": False,
+    "quote_feed_markets": [],
+    "auto_paper_universe": [],
+    "etre_signal_file": None,
+}
 OPERATOR_FILE = "operator-config.json"
 OFFICE_SECRET = "office_read.dpapi"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -43,19 +53,50 @@ def operator_config(
     office_health_port: int | None = None,
     office_ca_file: str | None = None,
     office_read_token: bool = False,
+    bealod_size_quotes: bool = False,
+    quote_feed_markets: str | list[str] | None = None,
+    auto_paper_universe: str | list[str] | None = None,
+    etre_signal_file: str | None = None,
 ) -> dict:
     """Operator-approved runtime choices. Everything defaults to off.
 
     Observations are public read-only market data requests (no keys, no orders).
-    BEALOD auto-scan additionally needs Solana observations and an explicit watchlist.
+    BEALOD auto-scan additionally needs Solana observations and an explicit watchlist
+    of ``mint:pool:quote_mint`` entries. Auto paper sources (BEALOD sized quotes,
+    licensed equity feeds, the ETRE signal file) are separate approvals; a worker
+    still trades only after an in-app operator activation of a paper account.
     """
     if isinstance(bealod_watchlist, str):
         bealod_watchlist = [m.strip() for m in bealod_watchlist.split(",") if m.strip()]
     watchlist = list(bealod_watchlist or [])
-    if len(watchlist) > 50 or len(set(watchlist)) != len(watchlist):
+    if len(watchlist) > 10 or len(set(watchlist)) != len(watchlist):
         raise ValueError("BEALOD_WATCHLIST_INVALID")
-    if not all(MINT_RE.fullmatch(m) for m in watchlist):
+    for item in watchlist:
+        parts = item.split(":")
+        if len(parts) != 3 or not all(MINT_RE.fullmatch(p) for p in parts):
+            raise ValueError("BEALOD_WATCHLIST_INVALID")
+    if len({w.split(":")[0] for w in watchlist}) != len(watchlist):
         raise ValueError("BEALOD_WATCHLIST_INVALID")
+    if isinstance(quote_feed_markets, str):
+        quote_feed_markets = [m.strip() for m in quote_feed_markets.split(",") if m.strip()]
+    feeds = sorted(set(quote_feed_markets or []))
+    if not set(feeds) <= set(EQUITY_MARKETS):
+        raise ValueError("QUOTE_FEED_MARKET_INVALID")
+    if isinstance(auto_paper_universe, str):
+        auto_paper_universe = [u.strip() for u in auto_paper_universe.split(";") if u.strip()]
+    universe = list(auto_paper_universe or [])
+    if not all(UNIVERSE_RE.fullmatch(u) for u in universe):
+        raise ValueError("AUTO_PAPER_UNIVERSE_INVALID")
+    if len({u.split("=")[0] for u in universe}) != len(universe):
+        raise ValueError("AUTO_PAPER_UNIVERSE_INVALID")
+    if bealod_size_quotes and not solana_observations:
+        raise ValueError("BEALOD_SIZE_QUOTES_REQUIRE_SOLANA_APPROVAL")
+    signal_file = None
+    if etre_signal_file:
+        signal_path = Path(etre_signal_file)
+        if not signal_path.is_absolute():
+            raise ValueError("ETRE_SIGNAL_FILE_MUST_BE_ABSOLUTE")
+        signal_file = str(signal_path.resolve())
     if bealod_auto_scan and not (solana_observations and watchlist):
         raise ValueError("BEALOD_AUTO_SCAN_REQUIRES_SOLANA_APPROVAL_AND_WATCHLIST")
     if watchlist and not solana_observations:
@@ -81,11 +122,21 @@ def operator_config(
         "office_health_port": office_health_port,
         "office_ca_file": str(office_ca) if office_ca else None,
         "office_read_token_configured": bool(office_read_token),
+        "bealod_size_quotes_approved": bool(bealod_size_quotes),
+        "quote_feed_markets": feeds,
+        "auto_paper_universe": universe,
+        "etre_signal_file": signal_file,
         "real_orders_allowed": False,
     }
 
 
 def validate_operator(raw: dict, app_port: int) -> dict:
+    if raw.get("schema") == LEGACY_OPERATOR_SCHEMA:
+        # V2.0.013 file: every new auto-paper source stays off. Its mint-only
+        # watchlist never matched the backend's mint:pool:quote format.
+        if any(":" not in str(w) for w in raw.get("bealod_watchlist") or []):
+            raise ValueError("LEGACY_WATCHLIST_NEEDS_POOL_AND_QUOTE_RECONFIGURE")
+        raw = {**V2_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
     if raw.get("schema") != OPERATOR_SCHEMA or raw.get("real_orders_allowed") is not False:
         raise ValueError("OPERATOR_CONFIG_INVALID")
     checked = operator_config(
@@ -97,6 +148,10 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         office_health_port=raw["office_health_port"],
         office_ca_file=raw["office_ca_file"],
         office_read_token=raw["office_read_token_configured"] is True,
+        bealod_size_quotes=raw["bealod_size_quotes_approved"] is True,
+        quote_feed_markets=raw["quote_feed_markets"],
+        auto_paper_universe=raw["auto_paper_universe"],
+        etre_signal_file=raw["etre_signal_file"],
     )
     if checked != raw:
         raise ValueError("OPERATOR_CONFIG_INVALID")
@@ -188,7 +243,7 @@ def verified_manifest(root: Path, expected: str | None = None) -> dict:
             raise ValueError(f"PACKAGE_FILE_HASH_MISMATCH: {name}")
     for name in (
         "backend/pyproject.toml", "frontend/dist/index.html", "scripts/windows_deploy.py",
-        FULL_LOCK,
+        FULL_LOCK, BUILD_LOCK,
     ):
         if name not in files:
             raise ValueError("PACKAGE_REQUIRED_FILE_MISSING")
@@ -290,6 +345,15 @@ def runtime_env(
         env["ALODBE_OFFICE_READ_TOKEN"] = office_token
     if receipt.get("etre_status_file"):
         env["ALODBE_ETRE_STATUS_FILE"] = receipt["etre_status_file"]
+    env["ALODBE_BEALOD_SIZE_QUOTES_APPROVED"] = str(
+        approved.get("bealod_size_quotes_approved") is True
+    ).lower()
+    if approved.get("quote_feed_markets"):
+        env["ALODBE_QUOTE_FEED_MARKETS"] = ",".join(approved["quote_feed_markets"])
+    if approved.get("auto_paper_universe"):
+        env["ALODBE_AUTO_PAPER_UNIVERSE"] = ";".join(approved["auto_paper_universe"])
+    if approved.get("etre_signal_file"):
+        env["ALODBE_ETRE_SIGNAL_FILE"] = approved["etre_signal_file"]
     return env
 
 
@@ -416,6 +480,10 @@ def install(args: argparse.Namespace) -> None:
         office_health_port=args.office_health_port,
         office_ca_file=args.office_ca_file,
         office_read_token=args.office_read_token_stdin,
+        bealod_size_quotes=args.approve_bealod_size_quotes,
+        quote_feed_markets=args.quote_feed_markets,
+        auto_paper_universe=args.auto_paper_universe,
+        etre_signal_file=args.etre_signal_file,
     )
     office_token = read_token_from_stdin() if args.office_read_token_stdin else None
     required = (12 if args.profile == "full" else 2) * GIB
@@ -457,12 +525,23 @@ def install(args: argparse.Namespace) -> None:
         py = str(python_path(root))
         pip = [py, "-I", "-m", "pip", "install"]
         if args.profile == "full":
-            # Exact, hash-checked pins for every package of the combined research profile.
+            # 1) Hash-pinned build backend; 2) every package of the combined research
+            # profile, hash-checked, built without isolation (so the gym sdist build
+            # uses only the pinned setuptools); 3) the project, no deps, no isolation.
             run_command(
                 pip
                 + [
                     "--index-url", "https://pypi.org/simple", "--require-hashes",
-                    "--only-binary", ":all:", "--no-binary", "gym",
+                    "--only-binary", ":all:",
+                    "-r", str(root.joinpath(*PurePosixPath(BUILD_LOCK).parts)),
+                ],
+                root,
+            )
+            run_command(
+                pip
+                + [
+                    "--index-url", "https://pypi.org/simple", "--require-hashes",
+                    "--only-binary", ":all:", "--no-binary", "gym", "--no-build-isolation",
                     "-r", str(root.joinpath(*PurePosixPath(FULL_LOCK).parts)),
                 ],
                 root,
@@ -470,7 +549,12 @@ def install(args: argparse.Namespace) -> None:
             )
             project = str(root / "backend") + "[" + FULL_EXTRAS + "]"
             run_command(
-                pip + ["--index-url", "https://pypi.org/simple", "--no-deps", "-e", project], root
+                pip
+                + [
+                    "--index-url", "https://pypi.org/simple", "--no-deps",
+                    "--no-build-isolation", "-e", project,
+                ],
+                root,
             )
         else:
             project = str(root / "backend")
@@ -571,6 +655,10 @@ def configure(args: argparse.Namespace) -> None:
         office_health_port=args.office_health_port,
         office_ca_file=args.office_ca_file,
         office_read_token=args.office_read_token_stdin or args.keep_office_read_token,
+        bealod_size_quotes=args.approve_bealod_size_quotes,
+        quote_feed_markets=args.quote_feed_markets,
+        auto_paper_universe=args.auto_paper_universe,
+        etre_signal_file=args.etre_signal_file,
     )
     secret = root / "secrets" / OFFICE_SECRET
     no_reparse(secret)
@@ -632,6 +720,15 @@ def verify() -> None:
             raise RuntimeError("VERIFY_PAPER_SAFETY_MISMATCH")
         report["backend_ready"] = ready["status"]
         report["markets"] = len(overview["markets"])
+        # Read-only auto paper status: a worker state is reported, never changed here.
+        code, raw = request(receipt["port"], "/api/auto-paper", token)
+        auto = json.loads(raw)
+        if code != 200 or auto["real_orders_allowed"] is not False or len(auto["workers"]) != 6:
+            raise RuntimeError("VERIFY_AUTO_PAPER_STATUS_INVALID")
+        report["auto_paper"] = {
+            m: {"state": w["state"], "reason": w.get("reason"), "blocker": auto["blockers"].get(m)}
+            for m, w in sorted(auto["workers"].items())
+        }
     print(json.dumps(report, indent=2, sort_keys=True))
     print("VERIFY_PASS")
 
@@ -655,6 +752,10 @@ def main() -> None:
         parser_.add_argument("--office-health-port", type=int)
         parser_.add_argument("--office-ca-file")
         parser_.add_argument("--office-read-token-stdin", action="store_true")
+        parser_.add_argument("--approve-bealod-size-quotes", action="store_true")
+        parser_.add_argument("--quote-feed-markets", default="")
+        parser_.add_argument("--auto-paper-universe", default="")
+        parser_.add_argument("--etre-signal-file")
     change.add_argument("--keep-office-read-token", action="store_true")
     commands.add_parser("start")
     commands.add_parser("verify")

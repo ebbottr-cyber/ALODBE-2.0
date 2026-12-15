@@ -35,10 +35,17 @@ pozisyon · piyasa toplam maruziyeti (tüm hesaplar) · kaldıraç (brüt maruzi
 
 * Özsermaye işaretlemesi: işlem gören sembol emrin doğrulanmış sunucu kotasyonuyla,
   diğer pozisyonlar son dolum fiyatı veya `mark_position` ile doğrulanmış taze sunucu
-  kotasyonuyla değerlenir (`marked_at`, `mark_source`). İşaret `max_mark_age_hours`'tan
-  eskiyse yeni risk açılmaz.
-* Günlük zarar = piyasanın yerel gününde ilk risk gözlemindeki özsermaye − şimdiki
-  özsermaye (gerçekleşmemiş K/Z ve komisyon dahil). Drawdown = kayıtlı tepe özsermayeye göre.
+  kotasyonuyla değerlenir (`marked_at`, `mark_source`). İşaret piyasa bazlı sınırdan
+  (`max_mark_age_seconds`; kripto 120 sn, hisse 900 sn) eskiyse yeni risk açılmaz; bu
+  kontrol aynı piyasadaki tüm hesapların pozisyonlarını kapsar. Uzun pozisyon yalnızca
+  satış (bid), kısa pozisyon yalnızca alış (ask) kotasyonuyla işaretlenir.
+* Günlük zarar = gün başı özsermaye − şimdiki özsermaye (gerçekleşmemiş K/Z, komisyon ve
+  funding dahil), emir komisyonu da düşülerek değerlendirilir. Gün başı, gece yarısı
+  (hisselerde son seans kapanışı) civarındaki taze özsermaye işaretinden veya hesabın o
+  gün açılmasından gelir; bilinmiyorsa `day_start_equity_unknown` ile yeni risk açılmaz.
+  Drawdown = kayıtlı tepe özsermayeye göre, komisyon sonrası.
+* Aynı `client_key` ile ikinci emir yeni dolum üretmez (`duplicate_key`); sıfırı geçen
+  (long→short) emir yeni risk sayılır.
 * Kill switch kapsamı: bu ALODBE defterindeki tüm piyasaların riski artıran Paper
   emirleri. Pozisyon küçültme/kapama emirleri kill switch, piyasa durdurma ve emir
   tutarı limitine takılmaz. Dış süreçleri (ETRE) durdurmaz; onlar yalnızca gözlemlenir.
@@ -77,3 +84,19 @@ Ağır paketler `pyproject.toml` içinde opsiyonel extra'dır.
 | nasdaq | USD | 09:30–16:00 America/New_York | Evet | 1x |
 | nyse | USD | 09:30–16:00 America/New_York | Evet | 1x |
 | xetra | EUR | 09:00–17:30 Europe/Berlin | Hayır | 1x |
+
+## Otomatik Paper yürütme (V2.0.014)
+
+`alodbe/auto/`: her piyasa için bir `AutoPaperWorker` (ayrı thread, kalp atışı, döngü kilidi,
+hata sonrası üstel bekleme). Döngü: ön kontrol → mutabakat (`auto_paper_trades` ↔ pozisyon)
+→ açık işlemler (taze yan-doğru işaret, Binance funding, SL/TP/sinyal çıkışı, `exit:<id>`
+anahtarı) → girişler (seans, kill switch, taze sonda kotasyonu, risk bazlı boyut, likidite,
+`entry:<piyasa>:<sembol>:<yön>:<sinyal zamanı>` anahtarı) → olaylar → özsermaye işareti.
+Dolumlar `after_fill` kancasıyla aynı yazma işlemi içinde işlem kaydına ve kapanışta
+Academy geri bildirimine yazılır; böylece yeniden başlatmada çift emir veya kayıp kayıt olmaz.
+
+Kaynaklar: Binance bookTicker + ETRE sinyal dosyası sözleşmesi (`alodbe.etre_signal.v1`),
+BEALOD Jupiter boyutlu kotasyon + Solana slot zamanı (yanıt zamanı piyasa zamanı sayılmaz),
+hisseler için lisanslı operatör kotasyon dosyası (`alodbe.quote_feed.v1`) + kapanmış günlük
+barlarla SMA20/50. V131 ve OHLCV yürütme fiyatı olarak kullanılmaz. Durumlar: STOPPED, WARMUP,
+READY, AUTO_PAPER_RUNNING, HOLD, RISK_STOP, DATA_STALE, BLOCKED, ERROR.

@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import sys
+import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime
@@ -25,6 +28,7 @@ from alodbe.ai.training_worker import MARKER, decode_result, encode_dataset
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.core.isolated import IsolatedWorkerError, WorkerLimits, run_isolated
+from alodbe.core.procident import kill_verified, process_start_token, same_process_alive
 from alodbe.core.resources import ResearchBlocked, ResearchGate
 from alodbe.data.base import Timeframe
 from alodbe.data.quality import assess_candles
@@ -38,6 +42,7 @@ JOB_STATUSES = ("queued", "running", "succeeded", "failed")
 #: A trained model is never retrained in place: a new version keeps the old one intact.
 TRAINABLE_MODEL_STATUSES = ("registered", "failed")
 DEFAULT_TRAINING_LIMITS = WorkerLimits(timeout_seconds=3600, max_rss_mib=4096)
+HEARTBEAT_SECONDS = 10.0
 
 
 class IntegrationRegistry:
@@ -169,32 +174,71 @@ class TrainingService:
         self._research_gate = research_gate or ResearchGate()
         self._limits = limits
         self._closed = False
+        #: Ownership of jobs this service runs (DB lease); identity of this process.
+        self.instance_id = uuid.uuid4().hex
+        self._owner_pid = os.getpid()
+        self._owner_started = process_start_token(self._owner_pid)
 
     def recover_interrupted(self) -> int:
-        """Fail jobs a previous process left queued/running; call once at startup.
+        """Fail only jobs whose owning process is gone; safe to call at any time.
 
-        Training runs only inside this process's single worker, so at startup no
-        queued or running job can still be alive. Leaving them would block every
-        future submission (``training_worker_busy``) forever.
+        A job is left alone while it belongs to this service or to a live process
+        with the recorded PID *and* start time. A dead owner's job is failed
+        atomically (conditional update), and its worker child, if still running
+        with the recorded identity, is terminated as an orphan first. Rows from
+        before migration 8 carry no owner and count as dead (the database is
+        protected by the single-instance lock).
         """
         now = utc_iso(self._clock.now())
-        with self._db.transaction() as conn:
+        recovered = 0
+        with self._db.connection() as conn:
             rows = conn.execute(
-                "SELECT id, model_id FROM ai_training_jobs WHERE status IN ('queued','running')"
+                "SELECT * FROM ai_training_jobs WHERE status IN ('queued','running')"
             ).fetchall()
-            for row in rows:
-                conn.execute(
-                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? WHERE id=?",
-                    ("interrupted_by_restart", now, row["id"]),
-                )
-                conn.execute(
-                    "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
-                    "updated_at=? WHERE id=? AND status='training'",
-                    (now, row["model_id"]),
-                )
-        if rows:
-            log.warning("Marked %d interrupted training job(s) as failed", len(rows))
-        return len(rows)
+        for row in rows:
+            if row["owner_instance"] == self.instance_id:
+                continue
+            if same_process_alive(row["owner_pid"], row["owner_started"]):
+                continue
+            if row["worker_pid"] and row["worker_started"]:
+                if kill_verified(row["worker_pid"], row["worker_started"]):
+                    log.warning("terminated orphan training worker pid=%s", row["worker_pid"])
+            with self._db.transaction() as conn:
+                updated = conn.execute(
+                    "UPDATE ai_training_jobs SET status='failed',error=?,finished_at=? "
+                    "WHERE id=? AND status IN ('queued','running') AND owner_instance IS ?",
+                    ("interrupted_by_restart", now, row["id"], row["owner_instance"]),
+                ).rowcount
+                if updated:
+                    conn.execute(
+                        "UPDATE ai_models SET status='failed',metrics=NULL,artifact_path=NULL,"
+                        "updated_at=? WHERE id=? AND status='training'",
+                        (now, row["model_id"]),
+                    )
+                    recovered += 1
+        if recovered:
+            log.warning("Marked %d interrupted training job(s) as failed", recovered)
+        return recovered
+
+    def _heartbeat(self, job_id: int, stop: threading.Event) -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                with self._db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE ai_training_jobs SET heartbeat_at=? WHERE id=? "
+                        "AND owner_instance=?",
+                        (utc_iso(self._clock.now()), job_id, self.instance_id),
+                    )
+            except sqlite3.Error:
+                log.warning("training heartbeat write failed for job %s", job_id)
+
+    def _record_worker(self, job_id: int, pid: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_training_jobs SET worker_pid=?, worker_started=? "
+                "WHERE id=? AND owner_instance=?",
+                (pid, process_start_token(pid), job_id, self.instance_id),
+            )
 
     def _pool(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -243,9 +287,19 @@ class TrainingService:
                 ).fetchone():
                     raise ResearchBlocked("training_worker_busy")
                 cur = conn.execute(
-                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at) "
-                    "VALUES(?,?,?,?)",
-                    (model_id, "queued", json.dumps(dataset), now),
+                    "INSERT INTO ai_training_jobs(model_id,status,dataset,created_at,"
+                    "owner_instance,owner_pid,owner_started,heartbeat_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        model_id,
+                        "queued",
+                        json.dumps(dataset),
+                        now,
+                        self.instance_id,
+                        self._owner_pid,
+                        self._owner_started,
+                        now,
+                    ),
                 )
                 job_id = cur.lastrowid
             if run_inline:
@@ -274,9 +328,16 @@ class TrainingService:
             )
 
     def _run(self, job_id: int, token: str) -> None:
+        stop = threading.Event()
+        beat = threading.Thread(
+            target=self._heartbeat, args=(job_id, stop), name=f"ai-heartbeat-{job_id}", daemon=True
+        )
+        beat.start()
         try:
             self._run_job(job_id, token)
         finally:
+            stop.set()
+            beat.join(timeout=5)
             self._research_gate.release(token)
 
     def _run_job(self, job_id: int, token: str) -> None:
@@ -321,7 +382,7 @@ class TrainingService:
                 candles=tuple(candles),
             )
             self._research_gate.recheck(token)
-            result = self._train(integration, model["params"], dataset)
+            result = self._train(integration, model["params"], dataset, job_id)
             self._finish_success(job_id, model["id"], result)
         except Exception as exc:  # job failure is recorded, never hidden
             log.exception("training job %s failed", job_id)
@@ -339,7 +400,11 @@ class TrainingService:
             return
 
     def _train(
-        self, integration: AIIntegration, params: dict[str, Any], dataset: TrainingDataset
+        self,
+        integration: AIIntegration,
+        params: dict[str, Any],
+        dataset: TrainingDataset,
+        job_id: int | None = None,
     ) -> TrainingResult:
         """Catalog integrations train in a child process with time and memory caps.
 
@@ -361,6 +426,7 @@ class TrainingService:
                 payload,
                 self._limits,
                 host_emergency=self._research_gate.emergency,
+                on_spawn=(lambda pid: self._record_worker(job_id, pid)) if job_id else None,
             )
         except IsolatedWorkerError as exc:
             if exc.detail:

@@ -7,8 +7,25 @@ from alodbe.risk.models import AccountSnapshot, PositionView, RiskLimits
 from tests.conftest import ALL_OPEN
 
 
-def snap(cash="10000", positions=(), realized_today="0"):
-    return AccountSnapshot(1, Decimal(cash), tuple(positions), Decimal(realized_today))
+def snap(cash="10000", positions=(), realized_today="0", known_day_start=True):
+    base = AccountSnapshot(1, Decimal(cash), tuple(positions), Decimal(realized_today))
+    if not known_day_start:
+        return base
+    # Day start = today's equity before today's (realized) loss.
+    return AccountSnapshot(
+        1,
+        Decimal(cash),
+        tuple(positions),
+        Decimal(realized_today),
+        day_start_equity=base.equity - Decimal(realized_today),
+    )
+
+
+def test_unknown_day_start_blocks_new_risk_but_not_exits(services, nasdaq):
+    held = [PositionView("AAPL", Decimal("5"), Decimal("100"))]
+    s = snap(positions=held, known_day_start=False)
+    assert check(services, nasdaq, order(), s).reasons == ("day_start_equity_unknown",)
+    assert check(services, nasdaq, order(side="sell"), s).approved
 
 
 def order(symbol="AAPL", side="buy", qty="1", price="100"):

@@ -119,3 +119,50 @@ def test_operator_promotion_history_and_rollback(svc, client):
     assert markets["nasdaq"]["auto_paper"] == "BLOCKED"
     with svc.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("rows", [40, 100, 2000, 10000])
+def test_binomial_is_numerically_stable_for_large_samples(rows):
+    """P1 regression: math.comb * p**k overflowed (OverflowError) for large n."""
+    edge = binomial_p_value(rows, 0.60, 0.5)
+    null = binomial_p_value(rows, 0.50, 0.5)
+    assert 0.0 <= edge <= 1.0 and 0.0 <= null <= 1.0
+    assert edge < null
+    assert 0.4 < null <= 0.6  # P(X >= n/2) under the null is about one half
+    if rows >= 2000:
+        assert edge < 1e-12  # a 10-point edge on thousands of rows is not luck
+
+
+def test_binomial_matches_exact_small_case():
+    import math
+
+    exact = sum(math.comb(40, k) * 0.5**40 for k in range(28, 41))
+    assert binomial_p_value(40, 0.7, 0.5) == pytest.approx(exact, rel=1e-9)
+
+
+def test_rollback_chain_a_b_c_restores_b_then_a(svc):
+    note = "operator verified"
+    models = [_trained(svc, n, rows=100, acc=0.75, gate="PASS") for n in ("a", "b", "c")]
+    for m in models:
+        svc.promotions.promote(m["id"], f"PROMOTE {m['name']} v1", note)
+    assert svc.promotions.champion("nasdaq")["model_id"] == models[2]["id"]
+    first = svc.promotions.rollback("nasdaq", "ROLLBACK nasdaq", note)
+    assert first["model_id"] == models[1]["id"]
+    second = svc.promotions.rollback("nasdaq", "ROLLBACK nasdaq", note)
+    assert second["model_id"] == models[0]["id"]
+    assert svc.promotions.rollback("nasdaq", "ROLLBACK nasdaq", note) is None
+
+
+def test_rollback_refuses_tampered_artifact(svc):
+    note = "operator verified"
+    a = _trained(svc, "a", rows=100, acc=0.75, gate="PASS")
+    b = _trained(svc, "b", rows=100, acc=0.75, gate="PASS")
+    svc.promotions.promote(a["id"], "PROMOTE a v1", note)
+    svc.promotions.promote(b["id"], "PROMOTE b v1", note)
+    with svc.db.transaction() as conn:
+        conn.execute(
+            "UPDATE ai_research_artifacts SET payload=payload||' ' WHERE model_id=?", (a["id"],)
+        )
+    with pytest.raises(ValueError, match="rollback_target_artifact_integrity_failed"):
+        svc.promotions.rollback("nasdaq", "ROLLBACK nasdaq", note)
+    assert svc.promotions.champion("nasdaq")["model_id"] == b["id"]  # unchanged

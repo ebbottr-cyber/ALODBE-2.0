@@ -152,10 +152,10 @@ def test_market_exposure_counts_every_account(services):
 
 def test_stale_marks_on_other_positions_block_new_risk(services, clock):
     eng = services.markets.get("binance_futures")
-    services.risk.set_limits(eng, _limits(max_mark_age_hours=24))
+    services.risk.set_limits(eng, _limits(max_mark_age_seconds=3600))
     acc = services.ledger.create_account(eng, "f", D("1000"), D("0"))
     services.ledger._record_order(acc["id"], eng, _order("ETHUSDT", qty="0.1", price="1000"))
-    clock.set(clock.now() + timedelta(hours=25))
+    clock.set(clock.now() + timedelta(hours=2))
     r = services.ledger._record_order(acc["id"], eng, _order("BTCUSDT", qty="0.001", price="1000"))
     assert "stale_position_marks" in r.decision.reasons
     # Adding to the same symbol re-marks it at the fresh order price: allowed.
@@ -193,3 +193,84 @@ def test_bealod_five_positions_is_global_and_atomic_under_concurrency(services):
             "WHERE a.market_id='bealod_solana'"
         ).fetchall()
     assert sum(1 for r in open_rows if D(r[0]) != 0) == 5
+
+
+def test_marks_are_side_correct(services):
+    eng = services.markets.get("binance_futures")
+    services.risk.set_limits(eng, _limits(max_leverage=D("5"), allow_short=True))
+    long_acc = services.ledger.create_account(eng, "l", D("1000"), D("0"))
+    short_acc = services.ledger.create_account(eng, "s", D("1000"), D("0"))
+    services.ledger._record_order(long_acc["id"], eng, _order("ETHUSDT", "buy", "0.1", "1000"))
+    services.ledger._record_order(short_acc["id"], eng, _order("ETHUSDT", "sell", "0.1", "1000"))
+    # A bid (sell-side quote) marks only the long; the ask marks only the short.
+    assert _mark(services, eng, "ETHUSDT", "990", side="sell") == 1
+    assert _mark(services, eng, "ETHUSDT", "1010", side="buy") == 1
+    assert services.ledger.positions(long_acc["id"])[0]["last_price"] == "990"
+    assert services.ledger.positions(short_acc["id"])[0]["last_price"] == "1010"
+
+
+def test_day_start_is_midnight_equity_not_first_observation(services, clock):
+    """P1: a loss between midnight and the first observation must not be hidden."""
+    from datetime import UTC, datetime
+
+    eng = services.markets.get("binance_futures")
+    services.risk.set_limits(eng, _limits(max_daily_loss=D("50"), max_leverage=D("5")))
+    clock.set(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    acc = services.ledger.create_account(eng, "f", D("1000"), D("0"))
+    services.ledger._record_order(acc["id"], eng, _order("ETHUSDT", qty="0.5", price="1000"))
+    # Worker marks the position until just before midnight UTC: equity 1000.
+    clock.set(datetime(2026, 12, 14, 23, 55, tzinfo=UTC))
+    _mark(services, eng, "ETHUSDT", "1000")
+    # 06:00 next day, first observation of the day after an 80-point drop.
+    clock.set(datetime(2026, 12, 15, 6, 0, tzinfo=UTC))
+    _mark(services, eng, "ETHUSDT", "880")
+    account = services.ledger.get_account(acc["id"])
+    assert D(account["day_start_equity"]) == D("1000")
+    assert D(account["daily_pnl"]) == D("-60")
+    r = services.ledger._record_order(acc["id"], eng, _order("BTCUSDT", qty="0.001", price="880"))
+    assert "max_daily_loss_reached" in r.decision.reasons
+
+
+def test_missing_overnight_marks_block_new_risk_until_flat(services, clock):
+    from datetime import UTC, datetime
+
+    eng = services.markets.get("binance_futures")
+    services.risk.set_limits(eng, _limits(max_leverage=D("5")))
+    clock.set(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    acc = services.ledger.create_account(eng, "f", D("1000"), D("0"))
+    services.ledger._record_order(acc["id"], eng, _order("ETHUSDT", qty="0.1", price="1000"))
+    clock.set(datetime(2026, 12, 15, 9, 0, tzinfo=UTC))  # nobody marked overnight
+    _mark(services, eng, "ETHUSDT", "1000")
+    assert services.ledger.get_account(acc["id"])["daily_pnl"] is None
+    r = services.ledger._record_order(acc["id"], eng, _order("BTCUSDT", qty="0.001", price="1000"))
+    assert r.decision.reasons == ("day_start_equity_unknown",)
+    # Safe reduction is still allowed at a valid price.
+    out = services.ledger._record_order(acc["id"], eng, _order("ETHUSDT", "sell", "0.1", "1000"))
+    assert out.status == "filled"
+
+
+def test_equity_overnight_position_uses_session_close_mark(services, clock):
+    from datetime import UTC, datetime
+
+    eng = services.markets.get("nasdaq")
+    clock.set(datetime(2026, 12, 14, 15, 0, tzinfo=UTC))  # Monday 10:00 New York
+    acc = services.ledger.create_account(eng, "n", D("10000"), D("0"))
+    services.ledger._record_order(acc["id"], eng, _order("AAPL", qty="10", price="100"))
+    clock.set(datetime(2026, 12, 14, 20, 55, tzinfo=UTC))  # 15:55 NY, near the close
+    _mark(services, eng, "AAPL", "90")
+    clock.set(datetime(2026, 12, 15, 15, 0, tzinfo=UTC))
+    _mark(services, eng, "AAPL", "95")
+    account = services.ledger.get_account(acc["id"])
+    assert D(account["day_start_equity"]) == D("9900")
+    assert D(account["daily_pnl"]) == D("50")
+
+
+def test_stale_marks_in_other_accounts_block_market_risk(services, clock):
+    eng = services.markets.get("binance_futures")
+    services.risk.set_limits(eng, _limits(max_leverage=D("5")))
+    a = services.ledger.create_account(eng, "a", D("1000"), D("0"))
+    b = services.ledger.create_account(eng, "b", D("1000"), D("0"))
+    services.ledger._record_order(a["id"], eng, _order("ETHUSDT", qty="0.1", price="1000"))
+    clock.set(clock.now() + timedelta(minutes=5))
+    r = services.ledger._record_order(b["id"], eng, _order("BTCUSDT", qty="0.001", price="1000"))
+    assert "stale_market_marks" in r.decision.reasons

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from alodbe import __version__
-from alodbe.api.routes import ai, dashboard, data, health, markets, office, paper, risk
+from alodbe.api.routes import ai, auto, dashboard, data, health, markets, office, paper, risk
 from alodbe.config import Settings, get_settings
 from alodbe.core.auth import install_auth, validate_auth_settings
 from alodbe.core.headers import SecurityHeadersMiddleware
@@ -39,6 +39,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             svc.bealod_shadow.start()
+            if svc.settings.auto_paper_autostart:
+                # Only workers an operator activated earlier; each re-checks its
+                # account and reconciles positions before its first cycle.
+                svc.auto.start_enabled()
             yield
         finally:
             svc.close()
@@ -61,8 +65,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     )
     # Outermost: also covers 401 responses from the auth layer.
     app.add_middleware(SecurityHeadersMiddleware)
-    for module in (health, markets, risk, paper, ai, data, office, dashboard):
+    for module in (health, markets, risk, paper, ai, data, office, dashboard, auto):
         app.include_router(module.router)
+    app.include_router(auto.academy_router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app

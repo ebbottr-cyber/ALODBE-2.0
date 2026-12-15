@@ -116,6 +116,28 @@ Set-Content -LiteralPath $checkFile -Value $check -Encoding ascii
 $result = $officeToken | & $py -I -B $checkFile $deploy
 if ($LASTEXITCODE -ne 0 -or (($result -join "`n") -notmatch 'OPERATOR_RUNTIME_ENV_OK')) { throw 'OPERATOR_RUNTIME_ENV_FAILED' }
 $officeToken = $null
+# Auto paper sources: licensed equity feed markets, universe and ETRE signal path reach the backend.
+$signal = Join-Path $workspace 'etre-signal.json'
+& $py -I -B $deploy configure --quote-feed-markets 'bist,xetra' --auto-paper-universe 'bist=THYAO;xetra=SAP' --etre-signal-file $signal
+if ($LASTEXITCODE -ne 0) { throw 'AUTO_PAPER_CONFIGURE_FAILED' }
+$autoCheck = @'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("d", sys.argv[1])
+d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
+root, receipt, token = d.load_install()
+operator, office = d.load_operator(root, receipt)
+env = d.runtime_env(root, receipt, token, operator, office)
+assert env["ALODBE_QUOTE_FEED_MARKETS"] == "bist,xetra"
+assert env["ALODBE_AUTO_PAPER_UNIVERSE"] == "bist=THYAO;xetra=SAP"
+assert env["ALODBE_ETRE_SIGNAL_FILE"].endswith("etre-signal.json")
+assert env["ALODBE_BEALOD_SIZE_QUOTES_APPROVED"] == "false"
+assert env["ALODBE_LIVE_TRADING"] == "false"
+print("AUTO_PAPER_RUNTIME_ENV_OK")
+'@
+$autoFile = Join-Path $workspace 'auto_env_check.py'
+Set-Content -LiteralPath $autoFile -Value $autoCheck -Encoding ascii
+$result = & $py -I -B $autoFile $deploy
+if ($LASTEXITCODE -ne 0 -or (($result -join "`n") -notmatch 'AUTO_PAPER_RUNTIME_ENV_OK')) { throw 'AUTO_PAPER_RUNTIME_ENV_FAILED' }
 # Back to all sources off for the rest of the test.
 & $py -I -B $deploy configure
 if ($LASTEXITCODE -ne 0) { throw 'CONFIGURE_RESET_FAILED' }
@@ -130,7 +152,7 @@ $env:ALODBE_REQUIRE_TORCH_TESTS = '1'
 $env:ALODBE_REQUIRE_SIMULATION = 'vectorbt,nautilus'
 Push-Location (Join-Path $target 'backend')
 try {
-    & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py
+    & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py tests/test_auto_paper_e2e.py tests/test_training_isolation.py tests/test_migrations_legacy.py
     if ($LASTEXITCODE -ne 0) { throw 'COMBINED_RESEARCH_TEST_FAILED' }
     & $py -I -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'COMBINED_DEPENDENCY_CHECK_FAILED' }

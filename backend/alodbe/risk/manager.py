@@ -23,7 +23,13 @@ from alodbe.core.db import Database
 from alodbe.core.safety import TradingMode
 from alodbe.markets.base import MarketEngine, OrderRequest
 from alodbe.markets.bealod_strategy import MAX_OPEN_POSITIONS as BEALOD_MAX_OPEN_POSITIONS
-from alodbe.risk.models import AccountSnapshot, MarketExposure, RiskDecision, RiskLimits
+from alodbe.risk.models import (
+    AccountSnapshot,
+    MarketExposure,
+    RiskDecision,
+    RiskLimits,
+    mark_age_limit,
+)
 
 KILL_SWITCH_KEY = "risk.kill_switch"
 
@@ -93,8 +99,12 @@ class RiskManager:
         limits: RiskLimits | None = None,
         kill_switch: bool | None = None,
         market: MarketExposure | None = None,
+        fee: Decimal = Decimal(0),
     ) -> RiskDecision:
-        """Decide one order. ``snapshot`` must mark the traded symbol at the order price."""
+        """Decide one order. ``snapshot`` must mark the traded symbol at the order price.
+
+        ``fee`` is the order's paper fee; loss limits are evaluated *after* it.
+        """
         at = at or self._clock.now()
         limits = limits or self.get_limits(engine.id)
         kill_switch = self.kill_switch_active() if kill_switch is None else kill_switch
@@ -154,14 +164,27 @@ class RiskManager:
             reasons.append("non_positive_equity")
         elif (other + new_position_notional) / equity > limits.max_leverage:
             reasons.append("max_leverage_exceeded")
-        if snapshot.daily_pnl <= -limits.max_daily_loss:
+        daily = snapshot.daily_pnl
+        if daily is None:
+            # Never guess the day start (an earlier loss could be hidden).
+            reasons.append("day_start_equity_unknown")
+        elif daily - fee <= -limits.max_daily_loss:
             reasons.append("max_daily_loss_reached")
+        post_fee = equity - fee
         peak = max(snapshot.peak_equity or equity, equity)
-        if peak > 0 and (peak - equity) * 100 / peak >= limits.max_drawdown_pct:
+        if peak > 0 and (peak - post_fee) * 100 / peak >= limits.max_drawdown_pct:
             reasons.append("max_drawdown_reached")
+        max_age = timedelta(seconds=mark_age_limit(engine.id, limits))
         if snapshot.oldest_other_mark_at is not None and at - snapshot.oldest_other_mark_at > (
-            timedelta(hours=limits.max_mark_age_hours)
+            max_age
         ):
             reasons.append("stale_position_marks")
+        if (
+            market is not None
+            and market.oldest_mark_at is not None
+            and at - market.oldest_mark_at > max_age
+        ):
+            # Market-wide exposure is only meaningful with fresh marks on every account.
+            reasons.append("stale_market_marks")
 
         return RiskDecision(approved=not reasons, reasons=tuple(reasons))

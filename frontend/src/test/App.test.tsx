@@ -5,7 +5,7 @@ import App from "../App";
 const health = {
   status: "ok",
   foundation: "FOUNDATION V2.0.001",
-  version: "2.0.13",
+  version: "2.0.14",
   time: "2026-12-15T00:00:00+00:00",
   uptime_seconds: 3,
   checks: { database: "ok", trading_mode_paper: "ok", live_trading_disabled: "ok" },
@@ -256,8 +256,29 @@ describe("App", () => {
         id: "nasdaq", name: "NASDAQ", state: "not_configured", session_open_now: false,
         execution_quote_configured: false, paper_accounts: 0, open_positions: 0, last_paper_fill_at: null,
         risk: { trading_enabled: true, kill_switch_active: false, max_daily_loss: "250", max_drawdown_pct: "20", max_open_positions: 5 },
-        auto_paper: "BLOCKED", blockers: ["execution_quote_source_not_configured", "equity_auto_paper_scheduler_not_implemented"],
-        strategy: "SMA20/50", promoted_ai_model: null, model_promotion_requires_operator: true,
+        auto_paper: "BLOCKED", blockers: ["operator_quote_feed_missing", "operator_activation_required"],
+        strategy: "EQUITY_SMA20_50", promoted_ai_model: null, model_promotion_requires_operator: true,
+        worker: {
+          market_id: "nasdaq", strategy: "EQUITY_SMA20_50", enabled: false, thread_alive: false, account_id: null,
+          state: "STOPPED", reason: "not_activated", heartbeat_at: null, last_cycle_at: null, last_price_at: null,
+          last_signal: null, last_signal_at: null, cycles: 0, approved_at: null, interval_seconds: 60, real_orders_allowed: false,
+        },
+        ai_model: { status: "MODEL_NOT_CONNECTED" }, no_trade_reason: "not_activated", academy_feedback_count: 0,
+        history: { closed_trades: 0, last_closed_at: null, open_trades: 0 }, auto_account: null,
+      }, {
+        id: "xetra", name: "XETRA", state: "not_configured", session_open_now: true,
+        execution_quote_configured: true, paper_accounts: 1, open_positions: 1, last_paper_fill_at: "2026-12-15T09:30:00+00:00",
+        risk: { trading_enabled: true, kill_switch_active: false, max_daily_loss: "250", max_drawdown_pct: "20", max_open_positions: 5 },
+        auto_paper: "HOLD", blockers: [], strategy: "EQUITY_SMA20_50", promoted_ai_model: null, model_promotion_requires_operator: true,
+        worker: {
+          market_id: "xetra", strategy: "EQUITY_SMA20_50", enabled: true, thread_alive: true, account_id: 7,
+          state: "HOLD", reason: "signal_already_executed", heartbeat_at: "2026-12-15T10:00:00+00:00", last_cycle_at: "2026-12-15T10:00:00+00:00",
+          last_price_at: "2026-12-15T09:59:58+00:00", last_signal: "long", last_signal_at: "2026-12-14T16:30:00+00:00",
+          cycles: 12, approved_at: "2026-12-15T09:00:00+00:00", interval_seconds: 60, real_orders_allowed: false,
+        },
+        ai_model: { status: "MODEL_NOT_CONNECTED" }, no_trade_reason: "signal_already_executed", academy_feedback_count: 3,
+        history: { closed_trades: 3, last_closed_at: "2026-12-14T15:00:00+00:00", open_trades: 1 },
+        auto_account: { id: 7, currency: "EUR", cash: "9000", equity: "10120", daily_pnl: null, total_pnl: "120", open_positions: 1, drawdown_pct: "0" },
       }],
       academy: { integrations: [], jobs: { queued: 0, running: 0, succeeded: 0, failed: 0 } },
       office: { state: "not_connected", health: null },
@@ -272,8 +293,16 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: "Ana Sayfa" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Henüz iç Paper hesabı yok.")).toBeInTheDocument();
     expect(screen.getByText("Haber kaynağı henüz bağlı değil.")).toBeInTheDocument();
-    expect(screen.getByText(/Otomatik Paper: kapalı · 0 açık pozisyon/)).toBeInTheDocument();
-    expect(screen.getByText("İşlem yok: Sunucu fiyat kaynağı bağlı değil; Otomatik Paper zamanlayıcısı yok")).toBeInTheDocument();
+    expect(screen.getByText("Engelli · EQUITY_SMA20_50")).toBeInTheDocument();
+    expect(screen.getByText("İşlem yok: Lisanslı fiyat akışı dosyası yok; Operatör etkinleştirmesi bekleniyor")).toBeInTheDocument();
+    expect(screen.getByText("Otomatik Paper hesabı bağlı değil")).toBeInTheDocument();
+    expect(screen.getAllByText("AI: MODEL_NOT_CONNECTED")).toHaveLength(2);
+    // A worker that holds is never shown as running; unknown daily P/L stays unknown.
+    expect(screen.getByText("Bekle (sinyal yok) · EQUITY_SMA20_50")).toBeInTheDocument();
+    expect(screen.queryByText(/Otomatik Paper çalışıyor/)).not.toBeInTheDocument();
+    expect(screen.getByText("İşlem yok: Sinyal zaten işlendi")).toBeInTheDocument();
+    expect(screen.getByText("1 açık · 3 kapanan işlem · Academy 3")).toBeInTheDocument();
+    expect(screen.getByText("bilinmiyor")).toBeInTheDocument();
     expect(screen.getByText(/Günlük özsermaye değişimi: bilinmiyor/)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Hisse Araştırma" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Menüyü aç veya kapat" }));

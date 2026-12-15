@@ -97,14 +97,18 @@ def test_every_market_reports_honest_auto_paper_status(client):
     markets = {m["id"]: m for m in client.get("/api/dashboard").json()["markets"]}
     assert len(markets) == 6
     for market in markets.values():
-        # Nothing runs automatically yet; each market names what is missing.
+        # Without approved sources nothing can run; each market names what is missing.
         assert market["auto_paper"] == "BLOCKED"
+        assert market["ai_model"]["status"] == "MODEL_NOT_CONNECTED"
+        assert market["worker"]["enabled"] is False
+        assert market["academy_feedback_count"] == 0
+        assert market["history"] == {"closed_trades": 0, "last_closed_at": None, "open_trades": 0}
         assert market["blockers"]
         assert market["promoted_ai_model"] is None
         assert market["model_promotion_requires_operator"] is True
         assert market["paper_accounts"] == 0 and market["last_paper_fill_at"] is None
         assert market["risk"]["kill_switch_active"] is False
-    assert "etre_central_risk_not_linked" in markets["binance_futures"]["blockers"]
-    assert "bealod_size_quote_provider_missing" in markets["bealod_solana"]["blockers"]
+    assert "etre_signal_contract_not_published" in markets["binance_futures"]["blockers"]
+    assert "bealod_size_quote_provider_not_configured" in markets["bealod_solana"]["blockers"]
     assert "execution_quote_source_not_configured" in markets["nasdaq"]["blockers"]
     assert markets["bealod_solana"]["risk"]["max_open_positions"] == 5

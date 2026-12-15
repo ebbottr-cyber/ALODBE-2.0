@@ -7,14 +7,58 @@ function money(value: string | number, currency: string) {
 }
 
 export const BLOCKER_LABELS: Record<string, string> = {
-  execution_managed_by_external_etre: "Emirler dış ETRE worker'ında",
-  etre_central_risk_not_linked: "ETRE merkezi riske bağlı değil",
-  bealod_observation_scan_not_running: "BEALOD gözlem taraması çalışmıyor",
-  bealod_size_quote_provider_missing: "Boyutlu havuz kotasyonu kaynağı yok",
-  bealod_paper_cycle_not_scheduled: "Paper döngüsü zamanlanmadı",
   execution_quote_source_not_configured: "Sunucu fiyat kaynağı bağlı değil",
-  equity_auto_paper_scheduler_not_implemented: "Otomatik Paper zamanlayıcısı yok",
+  operator_quote_feed_missing: "Lisanslı fiyat akışı dosyası yok",
+  operator_quote_feed_permission_missing: "Fiyat akışı izin kaydı yok",
+  operator_quote_feed_source_identity_missing: "Fiyat akışı kaynak kimliği yok",
+  auto_paper_universe_not_configured: "Otomatik Paper sembol listesi yok",
+  etre_signal_contract_not_published: "ETRE sinyal sözleşmesi yayımlanmadı",
+  etre_signal_unavailable: "ETRE sinyali okunamadı",
+  etre_commit_not_verified: "ETRE sürümü doğrulanmadı",
+  etre_worker_identity_missing: "ETRE worker kimliği yok",
+  bealod_observation_source_not_approved: "Solana gözlem kaynağı onaylı değil",
+  bealod_observation_scan_not_running: "BEALOD gözlem taraması çalışmıyor",
+  bealod_size_quote_provider_not_configured: "Boyutlu havuz kotasyonu kaynağı yok",
+  operator_activation_required: "Operatör etkinleştirmesi bekleniyor",
+  worker_not_running: "Worker çalışmıyor",
+  worker_heartbeat_stale: "Worker sinyal vermiyor",
+  daily_bars_not_current: "Günlük veriler güncel değil",
+  daily_history_missing: "Günlük geçmiş veri yok",
+  calendar_coverage_expired: "Seans takvimi kapsamı bitti",
+  corporate_action_review_required: "Kurumsal işlem incelemesi gerekli",
+  signal_already_executed: "Sinyal zaten işlendi",
 };
+
+export const AUTO_STATE_LABELS: Record<string, string> = {
+  STOPPED: "Durduruldu",
+  WARMUP: "Isınıyor",
+  READY: "Hazır",
+  AUTO_PAPER_RUNNING: "Otomatik Paper çalışıyor",
+  HOLD: "Bekle (sinyal yok)",
+  RISK_STOP: "Risk durdurdu",
+  DATA_STALE: "Veri güncel değil",
+  BLOCKED: "Engelli",
+  ERROR: "Hata",
+};
+
+const MODEL_LABELS: Record<string, string> = {
+  MODEL_NOT_CONNECTED: "MODEL_NOT_CONNECTED",
+  MODEL_PROMOTED_INFERENCE_NOT_CONNECTED: "Terfi edilmiş model; çıkarım bağlı değil",
+};
+
+function when(value: string | null) {
+  return value ? new Date(value).toLocaleString("tr-TR") : "—";
+}
+
+function pnlClass(value: string | null) {
+  if (value === null || value === "0") return "";
+  return value.startsWith("-") ? "negative" : "positive";
+}
+
+function label(reason: string | null) {
+  if (!reason) return "—";
+  return BLOCKER_LABELS[reason] ?? reason;
+}
 
 const NEWS_LABELS = {
   not_configured: "Haber kaynağı henüz bağlı değil.",
@@ -40,10 +84,23 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
           <button key={m.id} onClick={() => navigate("markets")} className="market-tile">
             <strong>{m.name}</strong>
             <span>{m.session_open_now ? "Planlı seans açık" : "Planlı seans kapalı"}</span>
-            <Badge value={m.state} />
-            <span className="hint">Otomatik Paper: {m.auto_paper === "RUNNING" ? "çalışıyor" : "kapalı"} · {m.open_positions} açık pozisyon</span>
-            {m.auto_paper !== "RUNNING" && m.blockers.length > 0 && (
-              <span className="hint">İşlem yok: {m.blockers.map((b) => BLOCKER_LABELS[b] ?? b).join("; ")}</span>
+            <Badge value={m.auto_paper} />
+            <span className="hint">{AUTO_STATE_LABELS[m.auto_paper] ?? m.auto_paper} · {m.strategy}</span>
+            <span className="hint">AI: {MODEL_LABELS[m.ai_model.status] ?? m.ai_model.status}</span>
+            {m.auto_account ? (
+              <span className="hint">
+                Bakiye {money(m.auto_account.cash, m.auto_account.currency)} · Değer {money(m.auto_account.equity, m.auto_account.currency)} ·{" "}
+                Günlük <span className={pnlClass(m.auto_account.daily_pnl)}>{m.auto_account.daily_pnl === null ? "bilinmiyor" : money(m.auto_account.daily_pnl, m.auto_account.currency)}</span> ·{" "}
+                Toplam <span className={pnlClass(m.auto_account.total_pnl)}>{money(m.auto_account.total_pnl, m.auto_account.currency)}</span>
+              </span>
+            ) : (
+              <span className="hint">Otomatik Paper hesabı bağlı değil</span>
+            )}
+            <span className="hint">{m.history.open_trades} açık · {m.history.closed_trades} kapanan işlem · Academy {m.academy_feedback_count}</span>
+            <span className="hint">Son sinyal: {m.worker.last_signal ?? "—"} · Son döngü: {when(m.worker.last_cycle_at)} · Son fiyat: {when(m.worker.last_price_at)}</span>
+            <span className="hint">Risk: {m.risk.kill_switch_active ? "kill switch aktif" : m.risk.trading_enabled ? "açık" : "işlem kapalı"}</span>
+            {m.auto_paper !== "AUTO_PAPER_RUNNING" && (m.blockers.length > 0 || m.no_trade_reason) && (
+              <span className="hint">İşlem yok: {(m.blockers.length > 0 ? m.blockers : [m.no_trade_reason]).map(label).join("; ")}</span>
             )}
           </button>
         ))}
@@ -104,7 +161,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
         </article>
         <article className="card">
           <h3>BEALOD · Solana</h3>
-          <dl><dt>Gözlem tarayıcısı</dt><dd>{bealod.worker_running ? "Çalışıyor" : "Kapalı"}</dd><dt>İzlenen coin</dt><dd>{bealod.watches.length}</dd><dt>Pozisyon sınırı</dt><dd>{bealod.max_open_positions}</dd><dt>Paper yürütme</dt><dd>Kapalı</dd></dl>
+          <dl><dt>Gözlem tarayıcısı</dt><dd>{bealod.worker_running ? "Çalışıyor" : "Kapalı"}</dd><dt>İzlenen coin</dt><dd>{bealod.watches.length}</dd><dt>Pozisyon sınırı</dt><dd>{bealod.max_open_positions}</dd><dt>Otomatik Paper</dt><dd>{AUTO_STATE_LABELS[data.markets.find((x) => x.id === "bealod")?.auto_paper ?? "STOPPED"]}</dd></dl>
           <button className="secondary-button" onClick={() => navigate("markets")}>Piyasa ayrıntıları</button>
         </article>
         <article className="card">

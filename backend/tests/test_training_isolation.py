@@ -171,3 +171,58 @@ def test_real_lightgbm_training_runs_in_isolated_process_and_cap_applies(setting
             )
     finally:
         svc.close()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="process-group check (Linux)")
+def test_isolated_worker_kills_grandchildren_with_the_tree(tmp_path):
+    import os
+    import time
+
+    marker = tmp_path / "grandchild.pid"
+    code = (
+        "import subprocess,sys,pathlib;"
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']);"
+        f"pathlib.Path({str(marker)!r}).write_text(str(p.pid))"
+    )
+    run_isolated(CHILD + [code], b"", WorkerLimits(30, 256))
+    pid = int(marker.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        # A killed but unreaped zombie still counts as gone.
+        try:
+            if open(f"/proc/{pid}/stat").read().split(") ")[1].startswith("Z"):
+                break
+        except OSError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("grandchild survived the isolated run")
+
+
+def test_live_training_job_is_not_recovered_while_owner_alive(settings, clock):
+    svc = build_services(settings, clock=clock)
+    try:
+        model_id, job_id = _orphan(svc)
+        import os
+
+        from alodbe.core.procident import process_start_token
+
+        with svc.db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_training_jobs SET owner_instance='other',owner_pid=?,owner_started=? "
+                "WHERE id=?",
+                (os.getpid(), process_start_token(os.getpid()), job_id),
+            )
+        assert svc.training.recover_interrupted() == 0  # owner process is alive
+        assert svc.training.get_job(job_id)["status"] == "running"
+        with svc.db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_training_jobs SET owner_started='linux:0' WHERE id=?", (job_id,)
+            )
+        assert svc.training.recover_interrupted() == 1  # PID reused: not the same process
+    finally:
+        svc.close()

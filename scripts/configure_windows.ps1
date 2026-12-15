@@ -5,7 +5,14 @@ param(
     [switch]$ApproveBinanceObservations,
     [switch]$ApproveSolanaObservations,
     [switch]$BealodAutoScan,
+    # mint:pool:quote_mint entries, comma separated (stable quote mints only).
     [string]$BealodWatchlist,
+    [switch]$ApproveBealodSizeQuotes,
+    # Equity markets with a licensed operator quote feed, e.g. 'bist,xetra'.
+    [string]$QuoteFeedMarkets,
+    # e.g. 'bist=THYAO,ASELS;nasdaq=AAPL'
+    [string]$AutoPaperUniverse,
+    [string]$EtreSignalFile,
     [ValidateRange(1024,65535)][int]$OfficeHealthPort = 0,
     [string]$OfficeCaFile,
     [switch]$OfficeReadToken,
@@ -21,6 +28,10 @@ if ($ApproveBinanceObservations) { $argv += '--approve-binance-observations' }
 if ($ApproveSolanaObservations) { $argv += '--approve-solana-observations' }
 if ($BealodAutoScan) { $argv += '--bealod-auto-scan' }
 if ($BealodWatchlist) { $argv += @('--bealod-watchlist',$BealodWatchlist) }
+if ($ApproveBealodSizeQuotes) { $argv += '--approve-bealod-size-quotes' }
+if ($QuoteFeedMarkets) { $argv += @('--quote-feed-markets',$QuoteFeedMarkets) }
+if ($AutoPaperUniverse) { $argv += @('--auto-paper-universe',$AutoPaperUniverse) }
+if ($EtreSignalFile) { $argv += @('--etre-signal-file',$EtreSignalFile) }
 if ($OfficeHealthPort -ne 0) { $argv += @('--office-health-port',[string]$OfficeHealthPort) }
 if ($OfficeCaFile) { $argv += @('--office-ca-file',$OfficeCaFile) }
 if ($KeepOfficeReadToken) { $argv += '--keep-office-read-token' }

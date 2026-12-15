@@ -7,14 +7,17 @@ from dataclasses import dataclass, field
 
 from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
+from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
 from alodbe.core.isolated import WorkerLimits
+from alodbe.core.procident import InstanceLock
 from alodbe.core.resources import ResearchGate
-from alodbe.data.binance_quotes import BinancePublicQuotes
+from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
+from alodbe.data.jupiter_quotes import JupiterSizedQuotes
 from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.data.solana_observations import SolanaPoolObservations
@@ -49,11 +52,18 @@ class Services:
     promotions: PromotionService
     research_gate: ResearchGate
     office: DecisionSupportBridge
+    auto: AutoPaperSupervisor
+    instance_lock: InstanceLock | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
-        self.bealod_shadow.stop()
-        self.training.shutdown()
+        try:
+            self.auto.stop_all()
+            self.bealod_shadow.stop()
+            self.training.shutdown()
+        finally:
+            if self.instance_lock is not None:
+                self.instance_lock.release()
 
 
 def build_services(
@@ -75,6 +85,18 @@ def build_services(
         if port == settings.port:
             raise ValueError("office_health_port_must_differ_from_backend")
         office = LocalOfficeHealthBridge(port, ca, clock)
+    # One ALODBE process per database: a second instance would race the workers,
+    # the training queue and the day-start bookkeeping.
+    instance_lock = InstanceLock(settings.db_path.with_name(settings.db_filename + ".lock"))
+    instance_lock.acquire()
+    try:
+        return _build(settings, clock, integrations, gate, watches, solana, office, instance_lock)
+    except BaseException:
+        instance_lock.release()
+        raise
+
+
+def _build(settings, clock, integrations, gate, watches, solana, office, instance_lock):
     db = Database(settings.db_path)
     db.initialize()
     data_sources = DataSourceRegistry()
@@ -109,26 +131,49 @@ def build_services(
         research_gate=gate,
         limits=WorkerLimits(settings.training_timeout_seconds, settings.training_max_rss_mib),
     )
-    # A previous process cannot still be training: release its stale queue lock.
+    # Fail only jobs whose owner process is gone (lease/PID check), never a live one.
     training.recover_interrupted()
+    promotions = PromotionService(db, models, training, clock)
+    binance_quotes = (
+        BinancePublicQuotes(clock=clock) if settings.binance_observations_approved else None
+    )
+    bealod_shadow = BealodShadow(db, clock, solana, watches, settings.bealod_auto_scan)
+    auto = build_supervisor(
+        db=db,
+        ledger=ledger,
+        risk=risk,
+        clock=clock,
+        markets=markets,
+        data_sources=data_sources,
+        data_dir=settings.data_dir,
+        universe=settings.auto_paper_universe,
+        quote_feed_markets=settings.quote_feed_markets,
+        binance_quotes=binance_quotes,
+        binance_funding=BinanceFundingHistory() if binance_quotes is not None else None,
+        etre_signal_file=settings.etre_signal_file,
+        bealod_shadow=bealod_shadow,
+        bealod_provider=JupiterSizedQuotes() if settings.bealod_size_quotes_approved else None,
+        champion=promotions.champion,
+        instance_id=training.instance_id,
+    )
     return Services(
         settings=settings,
         clock=clock,
         db=db,
         data_sources=data_sources,
         quotes=QuoteRegistry(clock),
-        binance_observations=(
-            BinancePublicQuotes() if settings.binance_observations_approved else None
-        ),
+        binance_observations=binance_quotes,
         solana_observations=solana,
-        bealod_shadow=BealodShadow(db, clock, solana, watches, settings.bealod_auto_scan),
+        bealod_shadow=bealod_shadow,
         markets=markets,
         risk=risk,
         ledger=ledger,
         integrations=integrations,
         models=models,
         training=training,
-        promotions=PromotionService(db, models, training, clock),
+        promotions=promotions,
         research_gate=gate,
         office=office,
+        auto=auto,
+        instance_lock=instance_lock,
     )

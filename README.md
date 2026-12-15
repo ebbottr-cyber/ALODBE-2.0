@@ -3,11 +3,14 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.013 Windows kurulum adayı (paket sürümü 2.0.13).** Kaynak kodu Paper ve araştırma
-> moduyla sınırlıdır. CI'dan geçen bileşenler, VPS'deki otomatik botların
-> çalıştığını veya gerçek piyasa performansını kanıtlamaz.
+> **Durum: V2.0.014 otomatik Paper yürütme adayı (paket sürümü 2.0.14).** Kaynak kodu Paper ve
+> araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
+> otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
 
 - Altı piyasa, merkezi iç risk yönetimi, ayrı para birimli Paper defteri.
+- Her piyasa için operatör onaylı otomatik Paper worker'ı: taze fiyat → strateji →
+  merkezi risk → Paper emir → SL/TP çıkışı → K/Z → Academy geri bildirimi.
+  Doğrulanmış kaynak yoksa piyasa `BLOCKED` kalır ve eksik halkayı adlandırır.
 - Binance ETRE dış worker raporu ve BEALOD gözlem/işlem altyapısı;
   otomatik BEALOD yürütmesi için doğrulanmış işlem büyüklüğü kotasyonu bekleniyor.
 - LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma

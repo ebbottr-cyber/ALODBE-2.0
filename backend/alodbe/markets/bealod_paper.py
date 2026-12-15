@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from alodbe.core.clock import Clock
+from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
 from alodbe.markets.base import MarketEngine, OrderValidationError
 from alodbe.markets.bealod_intents import BealodPaperIntent, SizedPoolQuote
@@ -25,6 +26,7 @@ from alodbe.markets.bealod_strategy import (
     LEGACY_TAKE_PROFIT,
     MAX_OBSERVATION_AGE,
     MAX_OPEN_POSITIONS,
+    STRATEGY_ID,
     ObservationDecision,
 )
 from alodbe.paper.ledger import LedgerError, PaperLedger
@@ -49,9 +51,12 @@ class BealodPaperCycle:
         shadow: BealodShadow,
         account_id: int,
         provider: SizedPoolQuoteProvider | None = None,
+        trades_db: Database | None = None,
     ) -> None:
         if engine.id != "bealod_solana" or engine.spec.quote_currency != "USD":
             raise ValueError("bealod_engine_identity_mismatch")
+        # With a database, fills also write the auto trade + Academy rows atomically.
+        self._trades_db = trades_db
         self._ledger = ledger
         self._engine = engine
         self._clock = clock
@@ -127,7 +132,9 @@ class BealodPaperCycle:
             intent = BealodPaperIntent(q, qty, None, reason)
         if intent.quote.side == "buy" and not self._signal_fresh(decision):
             return {"status": "HOLD", "reason": "SIGNAL_EXPIRED_DURING_QUOTE"}
-        result = self._ledger.place_bealod_order(self._account_id, self._engine, intent)
+        result = self._ledger.place_bealod_order(
+            self._account_id, self._engine, intent, after_fill=self._hook(intent)
+        )
         return {
             "status": result.status.upper(),
             "reason": intent.reason,
@@ -135,6 +142,59 @@ class BealodPaperCycle:
             "fill_id": result.fill_id,
             "risk_reasons": list(result.decision.reasons),
         }
+
+    def _hook(self, intent: BealodPaperIntent):
+        if self._trades_db is None:
+            return None
+        from alodbe.auto.trades import close_trade_hook, open_trade_hook
+
+        q = intent.quote
+        if q.side == "buy":
+            price = q.paper_price()
+            return open_trade_hook(
+                strategy_id=STRATEGY_ID,
+                model_id=None,
+                regime=None,
+                stop_price=price * (1 - LEGACY_STOP_LOSS),
+                take_price=price * (1 + LEGACY_TAKE_PROFIT),
+                entry_reason=intent.reason,
+            )
+        with self._trades_db.connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM auto_paper_trades WHERE account_id=? AND symbol=? "
+                "AND status='open'",
+                (self._account_id, q.mint),
+            ).fetchone()
+        if row is None:
+            raise DataSourceError("bealod_open_trade_record_missing")
+        return close_trade_hook(row["id"], intent.reason)
+
+    def mark_positions(self) -> list[dict]:
+        """Mark each held mint at the exact-size *sell* quote (what an exit would get)."""
+        out: list[dict] = []
+        provider = self._provider
+        if provider is None:
+            return out
+        report = self._shadow.status()
+        watches = {
+            row["mint"]: Watch(row["mint"], row["pair_address"], row["quote_mint"])
+            for row in report["watches"]
+        }
+        for p in self._ledger.positions(self._account_id):
+            qty = Decimal(p["quantity"])
+            if qty <= 0 or p["symbol"] not in watches:
+                continue
+            watch = watches[p["symbol"]]
+            try:
+                q = self._checked_quote(watch, "sell", provider.sell_quote(watch, qty))
+                _, execution = BealodPaperIntent(q, qty, None, "FLAT_BIAS").validate(
+                    self._clock.now()
+                )
+                self._ledger.mark_position(self._engine, execution)
+                out.append({"mint": watch.mint, "status": "MARKED", "at": q.observed_at})
+            except (DataSourceError, LedgerError) as exc:
+                out.append({"mint": watch.mint, "status": "DATA_STALE", "reason": str(exc)})
+        return out
 
     def run_once(self) -> dict:
         base = {"mode": "paper", "real_orders_allowed": False, "results": []}

@@ -77,6 +77,7 @@ def build(output: Path, expected_commit: str) -> Path:
         "scripts/configure_windows.ps1",
         "scripts/verify_windows.ps1",
         "backend/requirements/windows-py312-full.lock",
+        "backend/requirements/windows-py312-build.lock",
         "backend/pyproject.toml",
         "frontend/dist/index.html",
     }

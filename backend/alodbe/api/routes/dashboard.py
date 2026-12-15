@@ -13,12 +13,23 @@ from alodbe.core.clock import utc_iso
 from alodbe.data.news_snapshot import read_news
 from alodbe.markets.automation import market_automation
 from alodbe.markets.etre_bridge import read_etre_status
+from alodbe.paper.ledger import LedgerError
 from alodbe.services import Services
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 Svc = Annotated[Services, Depends(get_services)]
 ZERO = Decimal(0)
 POSITION_LIMIT = 100
+
+
+def _auto_account(services: Services, market_id: str) -> dict | None:
+    account_id = services.auto.get(market_id).status()["account_id"]
+    if account_id is None:
+        return None
+    try:
+        return services.ledger.get_account(account_id)
+    except LedgerError:
+        return None
 
 
 @router.get("")
@@ -110,6 +121,8 @@ def overview(services: Svc) -> dict:
         "trading_mode": "paper",
         "real_orders_allowed": False,
         "internal_kill_switch_active": kill,
+        # ETRE's own worker stays outside ALODBE risk; ETRE *signals* executed by the
+        # ALODBE Binance worker do pass central risk (see markets/etre_signals.py).
         "external_etre_risk_linked": False,
         "portfolio": {
             "scope": "internal_paper_only",
@@ -146,9 +159,9 @@ def overview(services: Svc) -> dict:
                 },
                 **market_automation(
                     e,
-                    quote_configured=services.quotes.is_configured(e.id),
-                    bealod=bealod_status,
+                    worker=services.auto.get(e.id),
                     champion=services.promotions.champion(e.id),
+                    account=_auto_account(services, e.id),
                 ),
             }
             for e in services.markets.all()

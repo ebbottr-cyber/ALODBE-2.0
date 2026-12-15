@@ -51,9 +51,11 @@ def test_risk_endpoints(client):
     assert risk["external_markets"] == ["binance_futures"]
     assert risk["external_risk_linked"] is False
     assert risk["kill_switch_scope"] == "alodbe_internal_paper_only"
+    # Binance limits now govern ALODBE's own Binance paper worker (central risk).
     response = client.put("/api/risk/limits/binance_futures", json={"max_leverage": "2"})
-    assert response.status_code == 409
-    assert response.json()["detail"] == "etre_external_risk_not_linked"
+    assert response.status_code == 200
+    response = client.put("/api/risk/limits/binance_futures", json={"max_leverage": "6"})
+    assert response.status_code == 422
     r = client.put("/api/risk/limits/bist", json={"allow_short": True})
     assert r.status_code == 422
     r = client.put("/api/risk/limits/nasdaq", json={"max_order_notional": "200"})

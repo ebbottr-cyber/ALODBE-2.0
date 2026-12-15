@@ -1,10 +1,18 @@
-"""Run one research workload in a child process with a wall-clock and memory cap.
+"""Run one research workload in a child process tree with a wall-clock and memory cap.
 
-The parent polls the child's *peak* resident memory (Linux ``VmHWM``, Windows
-``PeakWorkingSetSize``) so a spike between two polls is still detected on the next
-poll. The child is killed as soon as the cap, the deadline or a host-memory
-emergency is detected. This is a polled cap, not a kernel-enforced reservation:
-the child can briefly exceed it by what it allocates within one poll interval.
+Windows: the child is created suspended, assigned to a Job Object with a kernel
+enforced job-wide memory limit (``JOB_OBJECT_LIMIT_JOB_MEMORY``) and
+``KILL_ON_JOB_CLOSE``, then resumed, so every grandchild is inside the job, counted
+in ``PeakJobMemoryUsed`` and killed with it. If the job cannot be set up the run
+fails closed (``worker_job_object_unavailable``).
+
+Linux: the child leads its own session/process group; the parent polls the peak of
+the child (``VmHWM``) and the summed RSS of the whole group, and kills the whole
+group at the end (also on success: no orphaned grandchildren survive).
+
+The child is killed as soon as the cap, the deadline or a host-memory emergency is
+detected. On Linux this is a polled cap: the tree can briefly exceed it by what it
+allocates within one poll interval.
 """
 
 from __future__ import annotations
@@ -52,6 +60,30 @@ class WorkerOutcome:
     elapsed_seconds: float
 
 
+def _linux_group_rss(pgid: int) -> int:
+    """Current summed RSS of every process in process group ``pgid`` (bytes)."""
+    total = 0
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return 0
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(f"/proc/{entry}/stat").read_text(encoding="ascii", errors="replace")
+            fields = stat[stat.rfind(")") + 2 :].split()
+            if int(fields[2]) != pgid:
+                continue
+            for line in Path(f"/proc/{entry}/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1]) * 1024
+                    break
+        except (OSError, ValueError, IndexError):
+            continue
+    return total
+
+
 def _linux_peak_rss(pid: int) -> int | None:
     try:
         text = Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace")
@@ -92,6 +124,109 @@ def _windows_peak_rss(process: subprocess.Popen) -> int | None:
     except (OSError, AttributeError, ValueError):
         return None
     return None
+
+
+class _WindowsJob:
+    """Job Object owning the whole worker tree (memory limit, kill on close)."""
+
+    def __init__(self, max_bytes: int) -> None:
+        from ctypes import wintypes
+
+        class IoCounters(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class Basic(ctypes.Structure):
+            _fields_ = [
+                ("per_process_user_time_limit", ctypes.c_int64),
+                ("per_job_user_time_limit", ctypes.c_int64),
+                ("limit_flags", wintypes.DWORD),
+                ("minimum_working_set_size", ctypes.c_size_t),
+                ("maximum_working_set_size", ctypes.c_size_t),
+                ("active_process_limit", wintypes.DWORD),
+                ("affinity", ctypes.c_size_t),
+                ("priority_class", wintypes.DWORD),
+                ("scheduling_class", wintypes.DWORD),
+            ]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [
+                ("basic", Basic),
+                ("io", IoCounters),
+                ("process_memory_limit", ctypes.c_size_t),
+                ("job_memory_limit", ctypes.c_size_t),
+                ("peak_process_memory_used", ctypes.c_size_t),
+                ("peak_job_memory_used", ctypes.c_size_t),
+            ]
+
+        self._Extended = Extended
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.SetInformationJobObject.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        )
+        k.QueryInformationJobObject.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+        )
+        k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        k.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        self._k = k
+        self.handle = k.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError("CreateJobObjectW failed")
+        info = Extended()
+        # JOB_MEMORY | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE
+        info.basic.limit_flags = 0x200 | 0x400 | 0x2000
+        info.job_memory_limit = max_bytes
+        if not k.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            self.close()
+            raise OSError("SetInformationJobObject failed")
+
+    def assign_and_resume(self, process: subprocess.Popen) -> None:
+        from ctypes import wintypes
+
+        handle = int(process._handle)  # type: ignore[attr-defined]
+        if not self._k.AssignProcessToJobObject(self.handle, handle):
+            raise OSError("AssignProcessToJobObject failed")
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+        ntdll.NtResumeProcess.restype = ctypes.c_long
+        if ntdll.NtResumeProcess(handle) != 0:
+            raise OSError("NtResumeProcess failed")
+
+    def peak_bytes(self) -> int | None:
+        info = self._Extended()
+        if self._k.QueryInformationJobObject(
+            self.handle, 9, ctypes.byref(info), ctypes.sizeof(info), None
+        ):
+            return int(info.peak_job_memory_used)
+        return None
+
+    def terminate(self) -> None:
+        if self.handle:
+            self._k.TerminateJobObject(self.handle, 1)
+
+    def close(self) -> None:
+        if self.handle:
+            self._k.CloseHandle(self.handle)  # KILL_ON_JOB_CLOSE: nothing survives
+            self.handle = None
+
+
+def _kill_group(pid: int) -> None:
+    import signal
+
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        pass
 
 
 def peak_rss_bytes(process: subprocess.Popen) -> int | None:
@@ -139,14 +274,19 @@ def run_isolated(
     limits: WorkerLimits,
     host_emergency: Callable[[], str | None] | None = None,
     max_output_bytes: int = 16 * MIB,
+    on_spawn: Callable[[int], None] | None = None,
 ) -> WorkerOutcome:
     """Run ``argv`` with ``payload`` on stdin; raise :class:`IsolatedWorkerError` on any limit.
 
     Output goes to temporary files, never pipes, so a chatty child cannot deadlock.
     Unknown memory measurement fails closed (``worker_memory_unmeasurable``).
+    ``on_spawn(pid)`` lets the caller record the worker identity (orphan recovery).
     """
     started = time.monotonic()
     peak = 0
+    limit_bytes = limits.max_rss_mib * MIB
+    windows = sys.platform == "win32"
+    linux = sys.platform.startswith("linux")
     with (
         tempfile.TemporaryFile() as stdin,
         tempfile.TemporaryFile() as stdout,
@@ -154,18 +294,44 @@ def run_isolated(
     ):
         stdin.write(payload)
         stdin.seek(0)
+        job: _WindowsJob | None = None
+        kwargs: dict = {}
+        if windows:
+            kwargs["creationflags"] = 0x00000004  # CREATE_SUSPENDED until it is in the job
+        else:
+            kwargs["start_new_session"] = True  # own process group = the whole tree
         try:
             process = subprocess.Popen(
-                list(argv), stdin=stdin, stdout=stdout, stderr=stderr, env=child_environment()
+                list(argv),
+                stdin=stdin,
+                stdout=stdout,
+                stderr=stderr,
+                env=child_environment(),
+                **kwargs,
             )
         except OSError as exc:
             raise IsolatedWorkerError("worker_unavailable", str(exc)) from exc
         reason = None
         unmeasured = 0
         try:
+            if windows:
+                try:
+                    job = _WindowsJob(limit_bytes)
+                    job.assign_and_resume(process)
+                except OSError as exc:
+                    process.kill()
+                    process.wait(timeout=30)
+                    raise IsolatedWorkerError("worker_job_object_unavailable", str(exc)) from exc
+            if on_spawn is not None:
+                on_spawn(process.pid)
             while True:
                 # Sample before reaping: after exit the measurement must still be exact.
                 sample = peak_rss_bytes(process)
+                if job is not None:
+                    tree = job.peak_bytes()
+                    sample = None if tree is None else max(sample or 0, tree)
+                elif linux and process.poll() is None:
+                    sample = max(sample or 0, _linux_group_rss(process.pid))
                 code, final_peak = _reap(process)
                 if final_peak is not None:
                     sample = max(sample or 0, final_peak)
@@ -175,13 +341,18 @@ def run_isolated(
                 elif code is None:
                     unmeasured += 1
                 if code is not None:
-                    if sys.platform == "win32":  # the handle stays valid after exit
+                    if windows:  # the handle stays valid after exit
                         peak = max(peak, peak_rss_bytes(process) or 0)
-                    if peak > limits.max_rss_mib * MIB:
+                        if job is not None:
+                            peak = max(peak, job.peak_bytes() or 0)
+                    if peak > limit_bytes:
                         # Exceeded between polls: the result is not trusted either.
                         reason = "worker_memory_limit_exceeded"
+                    elif code != 0 and job is not None and peak >= limit_bytes * 0.98:
+                        # The kernel refused allocations at the job memory limit.
+                        reason = "worker_memory_limit_exceeded"
                     break
-                if peak > limits.max_rss_mib * MIB:
+                if peak > limit_bytes:
                     reason = "worker_memory_limit_exceeded"
                 elif time.monotonic() - started > limits.timeout_seconds:
                     reason = "worker_timeout"
@@ -193,6 +364,11 @@ def run_isolated(
                     break
                 time.sleep(POLL_SECONDS)
         finally:
+            if job is not None:
+                job.terminate()
+                job.close()
+            elif not windows:
+                _kill_group(process.pid)  # grandchildren never outlive the run
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=30)

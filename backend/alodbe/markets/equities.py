@@ -1,6 +1,8 @@
 """Equity market engines: BIST, NASDAQ, NYSE, XETRA. Independent classes, own specs.
 
-Exchange holiday calendars are NOT implemented yet: sessions are weekday + regular hours.
+Sessions are weekday regular hours plus the static 2026-2027 holiday / early-close
+calendar in :mod:`alodbe.markets.calendars` (fail-closed outside coverage; not verified
+at runtime against official exchange notices).
 """
 
 from datetime import time
@@ -8,7 +10,10 @@ from decimal import Decimal
 
 from alodbe.markets.base import AssetClass, MarketEngine, MarketSpec, TradingSession
 
-_HOLIDAY_NOTE = "Holiday calendar not implemented yet; only weekday regular hours are checked."
+_HOLIDAY_NOTE = (
+    "Static 2026-2027 holiday/early-close calendar (fail-closed outside coverage); "
+    "not verified against official notices at runtime."
+)
 
 
 class BistEngine(MarketEngine):

@@ -115,20 +115,99 @@ def _stable_copy(source: Path, work: Path, attempts: int = 3) -> tuple[Path, dic
     raise DataSourceError("v131_source_changing_during_copy")
 
 
+PENDING_SUFFIX = ".pending"
+
+
+def _no_clobber_write(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically, never replacing an existing file."""
+    fd, temp_name = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temp_name, path)  # FileExistsError instead of overwriting
+    finally:
+        Path(temp_name).unlink(missing_ok=True)
+
+
+def recover_publication(data_dir: Path) -> str:
+    """Finish or roll back an interrupted publication. Never overwrites or deletes data.
+
+    * snapshot published, report missing, pending report present -> verify that the
+      pending report's hash matches the snapshot, then publish it (``REPORT_RECOVERED``);
+    * snapshot published, no report at all -> ``REPORT_MISSING`` (refuse to invent the
+      source-unchanged proof; the operator re-runs from the source into a new dir);
+    * report present without a snapshot (the old half-publish) -> the orphan report is
+      renamed aside (kept, not deleted) so a new attempt is possible
+      (``ORPHAN_REPORT_QUARANTINED``);
+    * stale pending report without a snapshot -> renamed aside (``STALE_PENDING_SET_ASIDE``).
+    """
+    history = Path(data_dir).resolve() / "history"
+    target = history / ARCHIVE_FILENAME
+    report_path = history / REPORT_FILENAME
+    pending = history / (REPORT_FILENAME + PENDING_SUFFIX)
+    if not history.exists():
+        return "NOTHING_TO_RECOVER"
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    if target.exists():
+        if report_path.exists():
+            if pending.exists():
+                pending.rename(history / f"{REPORT_FILENAME}.stale-{stamp}")
+            return verify_publication(data_dir)
+        if pending.exists():
+            report = json.loads(pending.read_text(encoding="utf-8"))
+            if report.get("snapshot_sha256") != _file_state(target)["sha256"]:
+                raise DataSourceError("v131_pending_report_does_not_match_snapshot")
+            os.link(pending, report_path)
+            pending.unlink()
+            return "REPORT_RECOVERED"
+        return "REPORT_MISSING"
+    if report_path.exists():
+        report_path.rename(history / f"{REPORT_FILENAME}.orphan-{stamp}")
+        return "ORPHAN_REPORT_QUARANTINED"
+    if pending.exists():
+        pending.rename(history / f"{REPORT_FILENAME}.stale-{stamp}")
+        return "STALE_PENDING_SET_ASIDE"
+    return "NOTHING_TO_RECOVER"
+
+
+def verify_publication(data_dir: Path) -> str:
+    """The published copy and its report must match (hash), else raise."""
+    history = Path(data_dir).resolve() / "history"
+    target = history / ARCHIVE_FILENAME
+    report = json.loads((history / REPORT_FILENAME).read_text(encoding="utf-8"))
+    if report.get("snapshot_sha256") != _file_state(target)["sha256"]:
+        raise DataSourceError("v131_snapshot_report_hash_mismatch")
+    with open_read_only(target) as conn:
+        if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise DataSourceError("v131_snapshot_integrity_failed")
+        if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
+            raise DataSourceError("v131_snapshot_must_not_use_wal")
+    return "PUBLISHED_VERIFIED"
+
+
 def create_snapshot(source: Path, data_dir: Path) -> Path:
     """Take a consistent copy of a legacy database; publish only after integrity checks.
 
     The source is only read as bytes; SQLite opens the private working copy. The
     destination is fixed under the new app's data directory and is never overwritten.
-    A before/after report proving the source was unchanged is written next to it.
+    Crash-safe publication order: (1) the full report (with the snapshot hash and the
+    source before/after proof) is written as a *pending* file, (2) the snapshot is
+    published with an atomic no-clobber link, (3) the pending report is linked to its
+    final name. :func:`recover_publication` completes any interrupted step.
     """
     source = Path(source).resolve(strict=True)
     target = Path(data_dir).resolve() / "history" / ARCHIVE_FILENAME
     report_path = target.parent / REPORT_FILENAME
-    if source == target.resolve() or target.exists() or report_path.exists():
+    pending = target.parent / (REPORT_FILENAME + PENDING_SUFFIX)
+    if source == target.resolve():
         raise FileExistsError("v131_snapshot_destination_exists")
     if source.parent == target.parent:
         raise ValueError("v131_source_must_not_be_in_destination_directory")
+    recover_publication(data_dir)
+    if target.exists() or report_path.exists():
+        raise FileExistsError("v131_snapshot_destination_exists")
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=".v131-", suffix=".sqlite3", dir=target.parent)
     os.close(fd)
@@ -165,10 +244,13 @@ def create_snapshot(source: Path, data_dir: Path) -> Path:
             **content,
             "execution_quotes": False,
         }
-        with report_path.open("x", encoding="utf-8") as stream:
-            json.dump(report, stream, indent=2, sort_keys=True)
+        encoded = json.dumps(report, indent=2, sort_keys=True).encode("utf-8")
+        _no_clobber_write(pending, encoded)
         # Atomic, no-clobber publication on the same filesystem.
         os.link(temp, target)
+        os.link(pending, report_path)
+        pending.unlink()
+        verify_publication(data_dir)
         return target
     finally:
         temp.unlink(missing_ok=True)

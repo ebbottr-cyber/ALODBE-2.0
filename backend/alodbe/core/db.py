@@ -177,6 +177,21 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        5,
+        """
+        CREATE TABLE ai_research_artifacts (
+            job_id INTEGER PRIMARY KEY REFERENCES ai_training_jobs(id),
+            model_id INTEGER NOT NULL REFERENCES ai_models(id),
+            format TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_ai_artifacts_model ON ai_research_artifacts(model_id);
+        """,
+    ),
 ]
 
 

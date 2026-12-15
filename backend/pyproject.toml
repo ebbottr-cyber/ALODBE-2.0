@@ -24,7 +24,7 @@ ai-lightgbm = ["lightgbm>=4.3,<5"]
 ai-river = ["river>=0.21,<1"]
 ai-torch = ["torch>=2.3"]
 ai-vectorbt = ["vectorbt>=0.26"]
-ai-qlib = ["pyqlib>=0.9"]
+ai-qlib = ["pyqlib==0.9.7", "pandas>=2.2,<3", "scikit-learn>=1.5,<2", "threadpoolctl>=3.5,<4"]
 ai-rl = ["gymnasium>=0.29", "stable-baselines3>=2.3"]
 ai-nautilus = ["nautilus_trader>=1.190"]
 

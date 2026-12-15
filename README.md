@@ -16,9 +16,12 @@ eski Cyberbot kodu kullanılmaz.
 | Merkezi risk yöneticisi + global kill switch | Testli |
 | Paper trading defteri (nakit, pozisyon, gerçekleşen K/Z, komisyon) | Testli |
 | Veri kaynağı ortak arayüzü + yerel CSV adaptörü | Testli |
-| AI Academy: 8 entegrasyon sözleşmesi, model kayıt, eğitim işi servisi | Altyapı testli; **hiçbir ML adaptörü henüz uygulanmadı** |
+| AI Academy: 7 entegrasyon sözleşmesi, model kayıt, eğitim işi servisi | Altyapı testli; **hiçbir ML adaptörü henüz uygulanmadı** |
 | Sistem sağlık API'si | Testli |
 | React + TypeScript + Vite PWA arayüzü | Derleniyor, testli |
+
+Binance USD-M için seçilen strateji mevcut ETRE_LEVERAGED_TREND paper motorudur.
+FreqAI kaldırıldı; ETRE worker bağlantısı ve doğrulaması henüz tamamlanmadı.
 
 Neyin **olmadığı** için bkz. [PROJECT_PLAN.md](PROJECT_PLAN.md) → "Bilinen eksikler".
 

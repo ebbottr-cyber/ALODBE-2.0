@@ -33,11 +33,20 @@ function mockFetch(routes: Record<string, unknown>) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
       const body = routes[url];
       if (body === undefined) return new Response(JSON.stringify({ detail: "nf" }), { status: 404 });
       return new Response(JSON.stringify(body), { status: 200 });
     }),
   );
+}
+
+const TEST_TOKEN = "test-only-operator-token-for-fixture";
+
+async function login() {
+  fireEvent.change(screen.getByLabelText("Erişim anahtarı"), { target: { value: TEST_TOKEN } });
+  fireEvent.click(screen.getByRole("button", { name: "Giriş yap" }));
+  await screen.findByRole("tab", { name: "Sistem" });
 }
 
 describe("App", () => {
@@ -47,20 +56,26 @@ describe("App", () => {
     mockFetch({ "/api/health/detailed": health });
     render(<App />);
     expect(screen.getByText("PAPER TRADING")).toBeInTheDocument();
+    await login();
     await waitFor(() => expect(screen.getByText(/FOUNDATION V2.0.001/)).toBeInTheDocument());
     expect(screen.getByText(/gerçek emir yok/)).toBeInTheDocument();
     expect(screen.getAllByText("Bağlı değil").length).toBeGreaterThan(0);
   });
 
   it("shows backend errors instead of fake data", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      throw new Error("offline");
+    }));
     render(<App />);
+    await login();
     await waitFor(() => expect(screen.getByText(/Backend'e ulaşılamadı: offline/)).toBeInTheDocument());
   });
 
   it("lists AI integrations with honest status", async () => {
     mockFetch({ "/api/health/detailed": health, "/api/ai/integrations": integrations });
     render(<App />);
+    await login();
     fireEvent.click(screen.getByRole("tab", { name: "AI Academy" }));
     await waitFor(() => expect(screen.getByText("LightGBM")).toBeInTheDocument());
     expect(screen.getByText("Kurulu değil")).toBeInTheDocument();
@@ -70,7 +85,37 @@ describe("App", () => {
   it("shows an empty state when no paper accounts exist", async () => {
     mockFetch({ "/api/health/detailed": health, "/api/paper/accounts": [] });
     render(<App />);
+    await login();
     fireEvent.click(screen.getByRole("tab", { name: "Paper" }));
     await waitFor(() => expect(screen.getByText("Henüz paper hesap yok.")).toBeInTheDocument());
+  });
+  it("rejects invalid keys and never renders the private dashboard", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Erişim anahtarı"), { target: { value: TEST_TOKEN } });
+    fireEvent.click(screen.getByRole("button", { name: "Giriş yap" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Erişim anahtarı geçersiz.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
+  });
+
+  it("sends authorization, does not persist the token and logs out", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get("Authorization");
+      if (authorization !== `Bearer ${TEST_TOKEN}`) return new Response(null, { status: 401 });
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(health), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    await login();
+    await screen.findByText(/FOUNDATION V2.0.001/);
+    expect(JSON.stringify(localStorage)).not.toContain(TEST_TOKEN);
+    expect(JSON.stringify(sessionStorage)).not.toContain(TEST_TOKEN);
+    fireEvent.click(screen.getByRole("button", { name: "Çıkış yap" }));
+    expect(screen.getByRole("button", { name: "Giriş yap" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
   });
 });

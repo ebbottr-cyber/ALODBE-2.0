@@ -2,6 +2,37 @@ import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
 
+function EtreObservation() {
+  const { data, error } = useApi(api.etreStatus, 5000);
+  const statuses = {
+    not_configured: "Bağlı değil",
+    fresh_report: "Güncel worker raporu (bağımsız doğrulama bekliyor)",
+    stale: "Rapor eski",
+    worker_not_running: "Worker çalışıyor olarak raporlanmadı",
+    unavailable_or_invalid: "Rapor okunamadı veya geçersiz",
+  };
+  return (
+    <div>
+      <h3>ETRE Leveraged Trend</h3>
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p>ETRE durumu yükleniyor…</p>}
+      {data && !error && (
+        <>
+          <p>{statuses[data.status]}</p>
+          {data.status === "fresh_report" && data.summary && (
+            <dl>
+              <dt>Raporlanan özsermaye</dt><dd>{data.summary.equity ?? "Bilinmiyor"} USDT</dd>
+              <dt>Gerçekleşen K/Z</dt><dd>{data.summary.realized_pnl ?? "Bilinmiyor"} USDT</dd>
+              <dt>Açık pozisyon</dt><dd>{data.summary.open_positions ?? "Bilinmiyor"}</dd>
+            </dl>
+          )}
+          <p className="hint">Salt okunur. Merkezi risk bağlantısı henüz tamamlanmadı.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function MarketsPanel() {
   const { data, error } = useApi(api.markets, 60000);
   if (error) return <p className="error">{error}</p>;
@@ -23,6 +54,7 @@ export function MarketsPanel() {
             <dt>Açığa satış</dt><dd>{m.supports_short ? "Destekleniyor" : "Yok"}</dd>
             <dt>Maks. kaldıraç</dt><dd>{m.max_leverage}x</dd>
           </dl>
+          {m.id === "binance_futures" && <EtreObservation />}
           <ul className="notes">{m.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </article>
       ))}

@@ -1,4 +1,5 @@
 from statistics import fmean
+from threading import Event
 
 import pytest
 
@@ -11,6 +12,7 @@ from alodbe.ai.contracts import (
     TrainingResult,
 )
 from alodbe.ai.registry import IntegrationRegistry
+from alodbe.core.resources import ResearchBlocked
 from alodbe.services import build_services
 
 EXPECTED = {"lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
@@ -169,3 +171,44 @@ def test_training_records_quality_and_rejects_gaps(settings, clock):
         assert svc.models.get(model["id"])["metrics"] is None
     finally:
         svc.close()
+
+
+def test_training_owns_shared_lease_until_background_work_finishes(settings, clock):
+    started, finish = Event(), Event()
+
+    class BlockingIntegration(_MeanCloseIntegration):
+        def train(self, params, dataset):
+            started.set()
+            if not finish.wait(10):
+                raise RuntimeError("fixture synchronization timeout")
+            return super().train(params, dataset)
+
+    root = settings.data_dir / "csv" / "nasdaq"
+    root.mkdir(parents=True)
+    (root / "ABC_1d.csv").write_text(
+        "open_time,open,high,low,close,volume\n2026-01-01T00:00:00Z,1,1,1,1,1\n"
+    )
+    svc = build_services(
+        settings, clock=clock, integrations=IntegrationRegistry([BlockingIntegration()])
+    )
+    model = svc.models.register("lease-test", "test-mean", "nasdaq", {})
+    dataset = {"adapter_id": "csv_nasdaq", "symbol": "ABC", "timeframe": "1d"}
+    try:
+        with svc.research_gate.reserve("simulation"):
+            with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
+                svc.training.submit(model["id"], dataset)
+        assert svc.training.list_jobs() == []
+        job = svc.training.submit(model["id"], dataset)
+        assert started.wait(5)
+        with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
+            svc.research_gate.acquire("simulation")
+        with pytest.raises(ResearchBlocked, match="RESEARCH_WORKER_BUSY"):
+            svc.training.submit(model["id"], dataset)
+        assert len(svc.training.list_jobs()) == 1
+    finally:
+        finish.set()
+        svc.close()
+    assert svc.training.get_job(job["id"])["status"] == "succeeded"
+    assert svc.research_gate.status()["active_workload"] is None
+    with pytest.raises(ResearchBlocked, match="TRAINING_SERVICE_CLOSED"):
+        svc.training.submit(model["id"], dataset)

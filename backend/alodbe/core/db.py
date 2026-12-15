@@ -108,6 +108,34 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        2,
+        """
+        CREATE TABLE equity_history_series (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL CHECK (market_id IN ('bist','nasdaq','nyse','xetra')),
+            instrument_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            permission_ref TEXT NOT NULL,
+            price_basis TEXT NOT NULL CHECK (price_basis IN ('raw','adjusted')),
+            UNIQUE (market_id, instrument_id, timeframe)
+        );
+
+        CREATE TABLE equity_history_bars (
+            series_id INTEGER NOT NULL REFERENCES equity_history_series(id),
+            opened_utc TEXT NOT NULL,
+            open TEXT NOT NULL,
+            high TEXT NOT NULL,
+            low TEXT NOT NULL,
+            close TEXT NOT NULL,
+            volume TEXT NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            ingested_utc TEXT NOT NULL,
+            PRIMARY KEY (series_id, opened_utc)
+        );
+        """,
+    ),
 ]
 
 

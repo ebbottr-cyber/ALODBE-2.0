@@ -34,6 +34,9 @@ class Settings:
     bealod_auto_scan: bool = False
     bealod_watchlist: tuple[str, ...] = ()
     etre_status_file: Path | None = None
+    office_health_port: int | None = None
+    office_ca_file: Path | None = None
+    office_read_token: str | None = field(default=None, repr=False)
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "var")
     db_filename: str = "alodbe.db"
     frontend_dist: Path = field(default_factory=lambda: REPO_ROOT / "frontend" / "dist")
@@ -53,6 +56,8 @@ class Settings:
         cors = os.environ.get("ALODBE_CORS_ORIGINS")
         etre_status_file = os.environ.get("ALODBE_ETRE_STATUS_FILE")
         bealod_watchlist = os.environ.get("ALODBE_BEALOD_WATCHLIST", "")
+        office_port = os.environ.get("ALODBE_OFFICE_HEALTH_PORT")
+        office_ca = os.environ.get("ALODBE_OFFICE_CA_FILE")
         base = cls()
         return cls(
             host=os.environ.get("ALODBE_HOST", base.host),
@@ -64,6 +69,9 @@ class Settings:
             bealod_auto_scan=_env_bool("ALODBE_BEALOD_AUTO_SCAN", False),
             bealod_watchlist=tuple(v.strip() for v in bealod_watchlist.split(",") if v.strip()),
             etre_status_file=Path(etre_status_file) if etre_status_file else None,
+            office_health_port=int(office_port) if office_port else None,
+            office_ca_file=Path(office_ca) if office_ca else None,
+            office_read_token=os.environ.get("ALODBE_OFFICE_READ_TOKEN"),
             data_dir=Path(data_dir) if data_dir else base.data_dir,
             db_filename=os.environ.get("ALODBE_DB_FILENAME", base.db_filename),
             frontend_dist=Path(dist) if dist else base.frontend_dist,

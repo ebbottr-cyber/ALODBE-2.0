@@ -298,8 +298,7 @@ class TrainingService:
                     (job_id, model_id, format_id, payload, digest, len(encoded), now),
                 )
             conn.execute(
-                "UPDATE ai_training_jobs SET status='succeeded',metrics=?,finished_at=? "
-                "WHERE id=?",
+                "UPDATE ai_training_jobs SET status='succeeded',metrics=?,finished_at=? WHERE id=?",
                 (metrics_json, now, job_id),
             )
             conn.execute(
@@ -320,8 +319,7 @@ class TrainingService:
         result = dict(row)
         raw = result.pop("payload").encode("utf-8")
         result["integrity_verified"] = (
-            len(raw) == result["byte_count"]
-            and hashlib.sha256(raw).hexdigest() == result["sha256"]
+            len(raw) == result["byte_count"] and hashlib.sha256(raw).hexdigest() == result["sha256"]
         )
         result["execution_authorized"] = False
         return result

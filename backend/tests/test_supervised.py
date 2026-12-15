@@ -1,0 +1,123 @@
+import importlib.util
+import os
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from alodbe.ai.contracts import TrainingDataset
+from alodbe.ai.supervised import evaluate, make_split
+from alodbe.data.base import Candle, Timeframe
+
+D = Decimal
+
+
+def fixture_dataset():
+    # Artificial deterministic observations for tests only, never market performance.
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    bars = []
+    for i in range(350):
+        price = D(100 + (i % 14 if i % 28 < 14 else 14 - i % 14))
+        bars.append(
+            Candle(
+                "ABC",
+                Timeframe.D1,
+                start + timedelta(days=i),
+                price,
+                price + 1,
+                price - 1,
+                price,
+                D(1000 + i % 13),
+            )
+        )
+    return TrainingDataset("nasdaq", "ABC", "1d", "csv_nasdaq", tuple(bars))
+
+
+def test_partitions_are_purged_and_future_label_does_not_change_features():
+    dataset = fixture_dataset()
+    first = make_split(dataset)
+    assert first.train[-1].label_time < first.validation[0].feature_time
+    assert first.validation[-1].label_time < first.test[0].feature_time
+    bars = list(dataset.candles)
+    bars[-1] = replace(bars[-1], close=D("500"), high=D("500"))
+    second = make_split(replace(dataset, candles=tuple(bars)))
+    assert first.train == second.train
+    assert first.validation == second.validation
+    assert first.test[-1].x == second.test[-1].x
+    assert first.dataset_sha256 != second.dataset_sha256
+
+
+def test_majority_baseline_does_not_authorize_execution():
+    split = make_split(fixture_dataset())
+    majority = int(sum(s.y for s in split.train) > len(split.train) / 2)
+    metrics = evaluate(
+        split,
+        [float(majority)] * len(split.validation),
+        [float(majority)] * len(split.test),
+        "fixture",
+        "test",
+    )
+    assert metrics["baseline_gate"] == "FAIL"
+    assert metrics["execution_authorized"] is False
+    assert metrics["artifact_persisted"] is False
+    perfect = evaluate(
+        split,
+        [float(s.y) for s in split.validation],
+        [float(s.y) for s in split.test],
+        "fixture",
+        "test",
+    )
+    assert perfect["baseline_gate"] == "PASS"
+    assert perfect["execution_authorized"] is False
+
+
+def test_invalid_or_insufficient_datasets_rejected():
+    dataset = fixture_dataset()
+    with pytest.raises(ValueError, match="equity_daily_training_only"):
+        make_split(replace(dataset, market_id="binance_futures"))
+    with pytest.raises(ValueError, match="261_to_10000"):
+        make_split(replace(dataset, candles=dataset.candles[:100]))
+    duplicate = (*dataset.candles[:-1], dataset.candles[-2])
+    with pytest.raises(ValueError, match="overlap_or_unordered"):
+        make_split(replace(dataset, candles=duplicate))
+
+
+@pytest.mark.parametrize("algorithm", ["lightgbm", "river"])
+def test_real_optional_library_training(services, algorithm):
+    if importlib.util.find_spec(algorithm) is None:
+        if os.environ.get("ALODBE_REQUIRE_ML_TESTS") == "1":
+            pytest.fail(f"required ML package missing: {algorithm}")
+        pytest.skip("optional ML library not installed")
+    dataset = fixture_dataset()
+    root = services.settings.data_dir / "csv" / "nasdaq"
+    root.mkdir(parents=True)
+    lines = ["open_time,open,high,low,close,volume"]
+    for b in dataset.candles:
+        lines.append(f"{b.open_time.isoformat()},{b.open},{b.high},{b.low},{b.close},{b.volume}")
+    (root / "ABC_1d.csv").write_text("\n".join(lines), encoding="utf-8")
+    model = services.models.register(f"fixture-{algorithm}", algorithm, "nasdaq", {})
+    job = services.training.submit(
+        model["id"],
+        {"adapter_id": "csv_nasdaq", "symbol": "ABC", "timeframe": "1d"},
+        run_inline=True,
+    )
+    assert job["status"] == "succeeded", job["error"]
+    metrics = job["metrics"]
+    assert metrics["algorithm"] == algorithm
+    assert metrics["library_version"]
+    assert metrics["dataset_sha256"] == make_split(dataset).dataset_sha256
+    assert metrics["execution_authorized"] is False
+    assert metrics["artifact_persisted"] is False
+    assert metrics["baseline_gate"] in ("PASS", "FAIL")
+    assert 0 <= metrics["test"]["accuracy"] <= 1
+    assert 0 <= metrics["test"]["balanced_accuracy"] <= 1
+    assert metrics["validation_last_label"] < metrics["test_first_feature"]
+    saved = services.models.get(model["id"])
+    assert saved["metrics"] == metrics
+    assert saved["artifact_path"] is None
+    if algorithm == "river":
+        assert metrics["online_updates"] == metrics["train_rows"]
+        assert metrics["live_online_updates_enabled"] is False
+    with services.db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0

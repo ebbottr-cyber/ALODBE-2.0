@@ -158,3 +158,44 @@ export interface BealodShadowStatus {
     };
   }[];
 }
+
+export interface EquityResearch {
+  strategy: string;
+  market_id: string;
+  currency: string;
+  adapter_id: string;
+  instrument_id: string;
+  mode: "historical_research_only";
+  status: "BLOCKED" | "RESEARCH_COMPLETE";
+  reason: string;
+  latest_bias: "HOLD" | "LONG_BIAS" | "FLAT_BIAS";
+  execution_enabled: false;
+  real_orders_allowed: false;
+  sample_only: true;
+  sample_limit: number;
+  quality: DataQuality["quality"];
+  dataset_sha256?: string;
+  sma20?: string;
+  sma50?: string;
+  metrics: {
+    initial_cash: string;
+    ending_cash: string;
+    ending_equity_close_mark: string;
+    net_pnl_close_mark: string;
+    return_pct: string;
+    max_drawdown_pct_close_marks: string;
+    fees_paid: string;
+    entry_count: number;
+    completed_round_trips: number;
+    open_quantity: string;
+    simulated_trade_count: number;
+  } | null;
+  recent_simulated_trades: {
+    side: "buy" | "sell";
+    signal_bar_open_utc: string;
+    simulated_open_utc: string;
+    quantity: string;
+    simulated_price: string;
+    fee: string;
+  }[];
+}

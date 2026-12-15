@@ -347,7 +347,67 @@ MIGRATIONS: list[tuple[int, str]] = [
         ) WHERE action = 'promote'
         """,
     ),
+    (
+        9,
+        """
+        CREATE TABLE market_candles (
+            source_id TEXT NOT NULL,
+            market_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            open_time INTEGER NOT NULL,
+            open TEXT NOT NULL,
+            high TEXT NOT NULL,
+            low TEXT NOT NULL,
+            close TEXT NOT NULL,
+            volume TEXT NOT NULL,
+            close_time INTEGER NOT NULL,
+            received_at TEXT NOT NULL,
+            PRIMARY KEY (source_id, market_id, symbol, timeframe, open_time)
+        ) WITHOUT ROWID;
+        CREATE TABLE data_sync_state (
+            source_id TEXT NOT NULL,
+            market_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            last_open_time INTEGER,
+            last_success_at TEXT,
+            last_attempt_at TEXT,
+            last_error TEXT,
+            consecutive_errors INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at TEXT,
+            bars_stored INTEGER NOT NULL DEFAULT 0,
+            conflicts INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (source_id, market_id, symbol, timeframe)
+        );
+        CREATE TABLE bealod_candidates (
+            mint TEXT PRIMARY KEY,
+            pair_address TEXT NOT NULL,
+            quote_mint TEXT NOT NULL,
+            dex_id TEXT,
+            symbol TEXT,
+            price_usd TEXT,
+            liquidity_usd TEXT,
+            volume_h24_usd TEXT,
+            txns_h24 INTEGER,
+            pair_created_at TEXT,
+            mint_authority TEXT,
+            freeze_authority TEXT,
+            token_program TEXT,
+            risky_extensions TEXT,
+            round_trip_loss TEXT,
+            status TEXT NOT NULL CHECK (status IN ('eligible','rejected','unverified')),
+            reasons TEXT NOT NULL,
+            unverified TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            checked_at TEXT
+        );
+        CREATE INDEX bealod_candidates_status ON bealod_candidates(status, liquidity_usd)
+        """,
+    ),
 ]
+#: Highest schema this code knows. A newer database is refused, never downgraded.
+SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
 class Database:
@@ -375,6 +435,11 @@ class Database:
                 "(strftime('%Y-%m-%dT%H:%M:%fZ','now')))"
             )
             applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+            if applied and max(applied) > SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"database schema {max(applied)} is newer than this release "
+                    f"({SCHEMA_VERSION}); restore the matching backup instead"
+                )
             for version, sql in MIGRATIONS:
                 if version in applied:
                     continue

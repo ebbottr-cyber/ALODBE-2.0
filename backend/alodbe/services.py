@@ -15,6 +15,7 @@ from alodbe.core.isolated import WorkerLimits
 from alodbe.core.procident import InstanceLock
 from alodbe.core.resources import ResearchGate
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
+from alodbe.data.candles import BinanceKlines
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
 from alodbe.data.history_catalog import CATALOG_FILENAME, V131Catalog
@@ -157,6 +158,9 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         binance_funding=BinanceFundingHistory() if binance_quotes is not None else None,
         etre_signal_file=settings.etre_signal_file,
         bealod_shadow=bealod_shadow,
+        binance_signal_source=settings.binance_signal_source,
+        # Public klines use the same operator approval as the public book ticker.
+        binance_klines=BinanceKlines() if binance_quotes is not None else None,
         bealod_provider=JupiterSizedQuotes() if settings.bealod_size_quotes_approved else None,
         champion=promotions.champion,
         instance_id=training.instance_id,

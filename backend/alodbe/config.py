@@ -36,6 +36,11 @@ class Settings:
     etre_status_file: Path | None = None
     #: ETRE -> ALODBE signal contract file (alodbe.etre_signal.v1); None = not published.
     etre_signal_file: Path | None = None
+    #: Binance signal source: "etre_file" (ETRE signal contract) or "alodbe_trend_v1"
+    #: (independent ALODBE strategy, never presented as ETRE). Chosen by the operator.
+    binance_signal_source: str = "etre_file"
+    #: Operator approved the dynamic BEALOD watchlist built by the token scanner.
+    bealod_dynamic_watchlist: bool = False
     #: Operator-approved licensed quote feeds per equity market (see data/operator_feed).
     quote_feed_markets: tuple[str, ...] = ()
     #: Auto-paper symbol universe, e.g. ("nasdaq=AAPL,MSFT", "bist=THYAO").
@@ -88,6 +93,8 @@ class Settings:
             etre_status_file=Path(etre_status_file) if etre_status_file else None,
             etre_signal_file=Path(etre_signal_file) if etre_signal_file else None,
             quote_feed_markets=tuple(v.strip() for v in feeds.split(",") if v.strip()),
+            binance_signal_source=os.environ.get("ALODBE_BINANCE_SIGNAL_SOURCE", "etre_file"),
+            bealod_dynamic_watchlist=_env_bool("ALODBE_BEALOD_DYNAMIC_WATCHLIST", False),
             auto_paper_universe=tuple(v.strip() for v in universe.split(";") if v.strip()),
             bealod_size_quotes_approved=_env_bool("ALODBE_BEALOD_SIZE_QUOTES_APPROVED", False),
             auto_paper_autostart=_env_bool("ALODBE_AUTO_PAPER_AUTOSTART", True),

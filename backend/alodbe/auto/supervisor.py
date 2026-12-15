@@ -11,17 +11,22 @@ from alodbe.auto.worker import AutoPaperWorker, QuoteDrivenAutomation
 from alodbe.core.clock import Clock
 from alodbe.core.db import Database
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
+from alodbe.data.candles import BinanceKlines, CandleStore
 from alodbe.data.operator_feed import OperatorQuoteFeed, feed_path
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.markets.bealod_paper import BealodPaperCycle, SizedPoolQuoteProvider
 from alodbe.markets.bealod_shadow import BealodShadow
+from alodbe.markets.binance_trend import BinanceTrendSignals
 from alodbe.markets.etre_signals import EtreSignalFile
 from alodbe.markets.registry import MarketRegistry
 from alodbe.paper.ledger import PaperLedger
 from alodbe.risk.manager import RiskManager
 
 EQUITY_MARKETS = ("bist", "nasdaq", "nyse", "xetra")
+UNIVERSE_MARKETS = (*EQUITY_MARKETS, "binance_futures")
+BINANCE_SIGNAL_SOURCES = ("etre_file", "alodbe_trend_v1")
 _SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9.\-]{0,19}")
+_BINANCE_SYMBOL = re.compile(r"[A-Z0-9]{2,20}USDT")
 INTERVALS = {"binance_futures": 15.0, "bealod_solana": 15.0}
 EQUITY_INTERVAL = 60.0
 
@@ -31,10 +36,12 @@ def parse_universe(raw: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     for item in raw:
         market, _, symbols = item.partition("=")
         market = market.strip()
-        if market not in EQUITY_MARKETS:
+        if market not in UNIVERSE_MARKETS:
             raise ValueError(f"auto_paper_universe_unknown_market:{market}")
         values = tuple(s.strip().upper() for s in symbols.split(",") if s.strip())
-        if not values or len(values) > 20 or not all(_SYMBOL.fullmatch(v) for v in values):
+        pattern = _BINANCE_SYMBOL if market == "binance_futures" else _SYMBOL
+        limit = 10 if market == "binance_futures" else 20
+        if not values or len(values) > limit or not all(pattern.fullmatch(v) for v in values):
             raise ValueError(f"auto_paper_universe_invalid_symbols:{market}")
         out[market] = values
     return out
@@ -73,6 +80,8 @@ def build_supervisor(
     binance_funding: BinanceFundingHistory | None,
     etre_signal_file,
     bealod_shadow: BealodShadow,
+    binance_signal_source: str = "etre_file",
+    binance_klines: BinanceKlines | None = None,
     bealod_provider: SizedPoolQuoteProvider | None,
     champion=None,
     instance_id: str | None = None,
@@ -97,14 +106,17 @@ def build_supervisor(
         )
 
     binance = markets.get("binance_futures")
+    if binance_signal_source not in BINANCE_SIGNAL_SOURCES:
+        raise ValueError(f"binance_signal_source_unknown:{binance_signal_source}")
+    if binance_signal_source == "alodbe_trend_v1":
+        signals = BinanceTrendSignals(
+            CandleStore(db), binance_klines, clock, symbols.get("binance_futures", ())
+        )
+    else:
+        signals = EtreSignalFile(etre_signal_file, clock)
     make(
         binance,
-        QuoteDrivenAutomation(
-            binance,
-            EtreSignalFile(etre_signal_file, clock),
-            binance_quotes,
-            funding=binance_funding,
-        ),
+        QuoteDrivenAutomation(binance, signals, binance_quotes, funding=binance_funding),
         INTERVALS["binance_futures"],
     )
     bealod_engine = markets.get("bealod_solana")

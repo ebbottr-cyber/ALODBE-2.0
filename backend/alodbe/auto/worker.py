@@ -620,7 +620,15 @@ class QuoteDrivenAutomation:
         if equity <= 0:
             return Decimal(0)
         notional = equity * RISK_PER_TRADE / sig.stop_pct
-        notional = min(notional, equity * sig.leverage, limits.max_order_notional)
+        leverage = sig.leverage
+        if self.engine.spec.max_leverage > 1:
+            from alodbe.markets.binance_trend import safe_leverage
+
+            # The stop must trigger well before an isolated-margin liquidation would.
+            leverage = safe_leverage(sig.stop_pct, min(leverage, self.engine.spec.max_leverage))
+            if leverage < 1:
+                return Decimal(0)
+        notional = min(notional, equity * leverage, limits.max_order_notional)
         if self._max_entry is not None:
             notional = min(notional, self._max_entry)
         if self.engine.spec.max_leverage <= 1:  # spot: cash only

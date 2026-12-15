@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 
+import pytest
+
 from alodbe.core.db import MIGRATIONS, Database
 from alodbe.services import build_services
 
@@ -48,12 +50,12 @@ def _legacy_db(path, upto: int) -> None:
         conn.commit()
 
 
-def test_v5_database_upgrades_to_v8_and_keeps_data(tmp_path):
+def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
     path = tmp_path / "alodbe.db"
     _legacy_db(path, upto=5)
     db = Database(path)
     db.initialize()
-    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 8
+    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 9
     with db.connection() as conn:
         assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == "9000"
         pos = conn.execute("SELECT * FROM paper_positions").fetchone()
@@ -125,3 +127,17 @@ def test_second_instance_on_same_database_is_refused(settings, clock, tmp_path):
         assert result.returncode == 3
     finally:
         services.close()
+
+
+def test_v8_database_upgrades_to_v9_and_newer_schema_is_refused(tmp_path):
+    path = tmp_path / "alodbe.db"
+    _legacy_db(path, upto=8)
+    db = Database(path)
+    db.initialize()
+    with db.connection() as conn:
+        assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == "9000"
+        for table in ("market_candles", "data_sync_state", "bealod_candidates"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        conn.execute("INSERT INTO schema_migrations(version) VALUES (99)")
+    with pytest.raises(RuntimeError, match="newer than this release"):
+        Database(path).initialize()

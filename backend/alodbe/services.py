@@ -11,6 +11,7 @@ from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
 from alodbe.data.binance_quotes import BinancePublicQuotes
 from alodbe.data.csv_adapter import CsvFileAdapter
+from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
 from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.data.solana_observations import SolanaPoolObservations
@@ -67,6 +68,8 @@ def build_services(
     archive = settings.data_dir / "history" / ARCHIVE_FILENAME
     for market_id in MARKET_IDS:
         data_sources.register(V131ArchiveAdapter(archive, market_id))
+    for market_id in EQUITY_MARKETS:
+        data_sources.register(EquityUpdatesAdapter(db, market_id))
     markets = MarketRegistry(data_sources)
     risk = RiskManager(db, clock)
     ledger = PaperLedger(db, risk, clock)

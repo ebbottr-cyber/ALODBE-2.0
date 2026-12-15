@@ -248,6 +248,7 @@ class BealodShadow:
             "max_open_positions": MAX_OPEN_POSITIONS,
             "reference_entry_budget_usd": str(LEGACY_BUDGET_USD),
             "execution_enabled": False,
+            "paper_execution_blocker": "SIZE_QUOTE_PROVIDER_NOT_CONFIGURED",
             "real_orders_allowed": False,
             "market_timestamp_verified": False,
             "watches": results,

@@ -172,7 +172,9 @@ class TrainingService:
             if not dataset.get(key):
                 raise ValueError(f"dataset.{key} is required")
         Timeframe(dataset["timeframe"])
-        self._data.get(dataset["adapter_id"])  # KeyError if unknown
+        adapter = self._data.get(dataset["adapter_id"])  # KeyError if unknown
+        if model["market_id"] and model["market_id"] not in adapter.info.markets:
+            raise ValueError("dataset_market_mismatch")
         now = utc_iso(self._clock.now())
         with self._db.transaction() as conn:
             cur = conn.execute(

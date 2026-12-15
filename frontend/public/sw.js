@@ -1,6 +1,6 @@
 // ALODBE 2.0 service worker: caches the app shell only.
 // API responses (/api/*) are NEVER cached: trading data must always be live or absent.
-const CACHE = "alodbe-shell-v2.0.1";
+const CACHE = "alodbe-shell-v2.0.2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -10,7 +10,7 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))),
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("alodbe-shell-") && k !== CACHE).map((k) => caches.delete(k)))),
   );
   self.clients.claim();
 });
@@ -18,7 +18,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return; // network only
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return; // network only
   if (event.request.mode === "navigate") {
     event.respondWith(fetch(event.request).catch(() => caches.match("/")));
     return;

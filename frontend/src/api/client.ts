@@ -9,15 +9,45 @@ export class ApiError extends Error {
   }
 }
 
+// Memory only: never write the operator token to localStorage, URLs or the service worker.
+let accessToken: string | null = null;
+
+export function clearAccessToken() {
+  accessToken = null;
+}
+
+export async function authenticate(token: string): Promise<void> {
+  const res = await fetch("/api/auth/verify", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (res.status !== 204) {
+    throw new ApiError(res.status, res.status === 401 ? "Erişim anahtarı geçersiz." : "Giriş doğrulanamadı.");
+  }
+  accessToken = token;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", "application/json");
+  const token = accessToken;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const res = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers,
+    cache: "no-store",
+    redirect: "error",
   });
+  if (res.status === 401 && token && token === accessToken) {
+    clearAccessToken();
+    window.dispatchEvent(new Event("alodbe-auth-expired"));
+  }
   const text = await res.text();
   const body = text ? JSON.parse(text) : null;
   // /health/detailed returns 503 with a body when degraded: still useful to show.
-  if (!res.ok && !(res.status === 503 && body)) {
+  if (!res.ok && !(path === "/api/health/detailed" && res.status === 503 && body)) {
     const detail = body && typeof body.detail === "string" ? body.detail : res.statusText;
     throw new ApiError(res.status, detail);
   }

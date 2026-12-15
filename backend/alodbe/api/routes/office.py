@@ -30,9 +30,7 @@ def snapshot(services: Svc) -> dict:
             ).fetchall()
         )
         jobs = dict(
-            conn.execute(
-                "SELECT status,COUNT(*) FROM ai_training_jobs GROUP BY status"
-            ).fetchall()
+            conn.execute("SELECT status,COUNT(*) FROM ai_training_jobs GROUP BY status").fetchall()
         )
         kill = services.risk.kill_switch_active(conn)
         markets = [
@@ -68,8 +66,7 @@ def snapshot(services: Svc) -> dict:
             k: jobs.get(k, 0) for k in ("queued", "running", "succeeded", "failed")
         },
         "integrations": [
-            {"id": i.descriptor.id, "status": i.status().value}
-            for i in services.integrations.all()
+            {"id": i.descriptor.id, "status": i.status().value} for i in services.integrations.all()
         ],
         "office_health": services.office.status(),
     }

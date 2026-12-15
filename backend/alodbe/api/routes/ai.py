@@ -63,3 +63,11 @@ def train(model_id: int, body: TrainBody, services: Svc) -> dict:
 @router.get("/jobs")
 def jobs(services: Svc, model_id: int | None = None) -> list[dict]:
     return services.training.list_jobs(model_id)
+
+
+@router.get("/jobs/{job_id}/artifact")
+def artifact_metadata(job_id: int, services: Svc) -> dict:
+    try:
+        return services.training.artifact_metadata(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc

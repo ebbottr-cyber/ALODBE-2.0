@@ -1,4 +1,4 @@
-"""Optional CPU-only research adapters. No persisted predictors or execution hooks."""
+"""Optional CPU-only research adapters. Research snapshots only; no runtime prediction or execution hooks."""
 
 from __future__ import annotations
 
@@ -43,7 +43,13 @@ def train_lightgbm(params: dict[str, Any], dataset: TrainingDataset) -> Training
     )
     validation = model.predict(matrix(split.validation), num_threads=1).tolist()
     test = model.predict(matrix(split.test), num_threads=1).tolist()
-    return TrainingResult(evaluate(split, validation, test, "lightgbm", version("lightgbm")))
+    metrics = evaluate(split, validation, test, "lightgbm", version("lightgbm"))
+    artifact = {
+        "format": "lightgbm_native_text_v1",
+        "features": list(FEATURES),
+        "model": model.model_to_string(),
+    }
+    return TrainingResult(metrics, research_artifact=artifact)
 
 
 def train_river(params: dict[str, Any], dataset: TrainingDataset) -> TrainingResult:
@@ -67,4 +73,12 @@ def train_river(params: dict[str, Any], dataset: TrainingDataset) -> TrainingRes
     )
     metrics["online_updates"] = len(split.train)
     metrics["live_online_updates_enabled"] = False
-    return TrainingResult(metrics)
+    artifact = {
+        "format": "river_logistic_snapshot_v1",
+        "features": list(FEATURES),
+        "means": {f: float(scaler.means.get(f, 0.0)) for f in FEATURES},
+        "variances": {f: float(scaler.vars.get(f, 0.0)) for f in FEATURES},
+        "weights": {f: float(classifier.weights.get(f, 0.0)) for f in FEATURES},
+        "intercept": float(classifier.intercept),
+    }
+    return TrainingResult(metrics, research_artifact=artifact)

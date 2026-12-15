@@ -48,6 +48,9 @@ export interface RiskLimits {
 
 export interface RiskOverview {
   kill_switch_active: boolean;
+  kill_switch_scope: "alodbe_internal_paper_only";
+  external_markets: string[];
+  external_risk_linked: boolean;
   limits: Record<string, RiskLimits>;
 }
 
@@ -117,6 +120,9 @@ export interface EtreStatus {
   strategy: string;
   status: "not_configured" | "fresh_report" | "stale" | "worker_not_running" | "unavailable_or_invalid";
   entry_enabled_reported: boolean | null;
+  cycle_fresh: boolean;
+  entry_ready_reported: boolean;
+  last_cycle: number | null;
   blocked_reported?: boolean;
   central_risk_linked: false;
   worker_identity_verified: false;

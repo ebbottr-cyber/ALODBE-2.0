@@ -1,4 +1,4 @@
-import type { AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
+import type { AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -70,6 +70,8 @@ export const api = {
     request<PaperAccount>("/api/paper/accounts", { method: "POST", body: JSON.stringify(b) }),
   integrations: () => request<AIIntegration[]>("/api/ai/integrations"),
   dataSources: () => request<DataSourceStatus[]>("/api/data/sources"),
+  equityResearch: (market: string, params: Record<string, string>) =>
+    request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
   checkQuality: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
     request<DataQuality>(`/api/data/quality?${new URLSearchParams(params)}`),
 };

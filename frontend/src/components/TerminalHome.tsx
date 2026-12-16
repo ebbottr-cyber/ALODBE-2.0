@@ -116,7 +116,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
           <h3>Piyasa merkezleri</h3>
       <div className="market-strip" aria-label="Piyasa durum şeridi">
         {data.markets.map((m) => (
-          <button key={m.id} onClick={() => navigate("markets")} className="market-tile">
+          <article key={m.id} className="market-tile">
             <strong>{m.name}</strong>
             <span>{m.session_open_now ? "Planlı seans açık" : "Planlı seans kapalı"}</span>
             <Badge value={m.auto_paper} />
@@ -132,13 +132,16 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
               <span className="hint">Otomatik Paper hesabı bağlı değil</span>
             )}
             <span className="hint">{m.history.open_trades} açık · {m.history.closed_trades} kapanan işlem · Academy {m.academy_feedback_count}</span>
+            <details className="market-details"><summary>Motor ayrıntıları</summary>
             <span className="hint">Strateji: {m.strategy}</span>
             <span className="hint">Son sinyal: {m.worker.last_signal ?? "—"} · Son döngü: {when(m.worker.last_cycle_at)} · Son fiyat: {when(m.worker.last_price_at)}</span>
             <span className="hint">Risk: {m.risk.kill_switch_active ? "kill switch aktif" : m.risk.trading_enabled ? "açık" : "işlem kapalı"}</span>
             {m.auto_paper !== "AUTO_PAPER_RUNNING" && (m.blockers.length > 0 || m.no_trade_reason) && (
               <span className="hint">İşlem yok: {(m.blockers.length > 0 ? m.blockers : [m.no_trade_reason]).map(label).join("; ")}</span>
             )}
-          </button>
+            </details>
+            <button className="secondary-button" onClick={() => navigate("markets")}>Piyasaları incele</button>
+          </article>
         ))}
       </div>
         </section>

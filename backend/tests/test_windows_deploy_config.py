@@ -199,7 +199,7 @@ def test_legacy_v1_operator_file_upgrades_with_sources_off(deploy):
         "real_orders_allowed": False,
     }
     upgraded = deploy.validate_operator(legacy, 8710)
-    assert upgraded["schema"] == "alodbe.operator_config.v3"
+    assert upgraded["schema"] == "alodbe.operator_config.v4"
     assert upgraded["binance_signal_source"] == "etre_file"
     assert upgraded["bealod_dynamic_watchlist"] is False
     assert upgraded["bealod_size_quotes_approved"] is False
@@ -229,7 +229,7 @@ def test_v2_operator_file_upgrades_with_v2015_choices_off(deploy):
         "real_orders_allowed": False,
     }
     upgraded = deploy.validate_operator(v2, 8710)
-    assert upgraded["schema"] == "alodbe.operator_config.v3"
+    assert upgraded["schema"] == "alodbe.operator_config.v4"
     assert upgraded["binance_signal_source"] == "etre_file"
     assert upgraded["bealod_dynamic_watchlist"] is False
     assert upgraded["bealod_watchlist"] == [WATCH]

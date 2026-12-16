@@ -105,8 +105,10 @@ def test_binance_quote_rejects_second_request_without_network(clock):
 
     provider = BinancePublicQuotes(fetch=fetch, monotonic=lambda: 1.0)
     provider.quote("BTCUSDT", "buy")
+    # V2.0.025: the same symbol inside 1 s reuses the snapshot (no request); any other
+    # request inside the spacing window is still refused without network access.
     with pytest.raises(DataSourceError, match="binance_quote_rate_limited"):
-        provider.quote("BTCUSDT", "buy")
+        provider.quote("ETHUSDT", "buy")
     assert calls == ["BTCUSDT"]
 
 

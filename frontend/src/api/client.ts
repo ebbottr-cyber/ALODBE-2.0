@@ -1,4 +1,4 @@
-import type { LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
+import type { AutoWorkerDetail, ChartData, NotIntegratedTool, PaperPosition, ReplayRun, LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -89,6 +89,20 @@ export const api = {
     request<OptimizationRun>("/api/academy/optimizations", { method: "POST", body: JSON.stringify(b) }),
   equityResearch: (market: string, params: Record<string, string>) =>
     request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
+  autoWorker: (market: string) => request<AutoWorkerDetail>(`/api/auto-paper/${encodeURIComponent(market)}`),
+  startWorker: (market: string) =>
+    request<unknown>(`/api/auto-paper/${encodeURIComponent(market)}/start`, { method: "POST" }),
+  stopWorker: (market: string, note: string) =>
+    request<unknown>(`/api/auto-paper/${encodeURIComponent(market)}/stop`, { method: "POST", body: JSON.stringify({ note }) }),
+  positions: (accountId: number) => request<PaperPosition[]>(`/api/paper/accounts/${accountId}/positions`),
+  chart: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
+    request<ChartData>(`/api/data/chart?${new URLSearchParams(params)}`),
+  replays: (market?: string) =>
+    request<ReplayRun[]>(`/api/academy/replays${market ? `?market_id=${encodeURIComponent(market)}` : ""}`),
+  replay: (id: number) => request<ReplayRun>(`/api/academy/replays/${id}`),
+  runReplay: (b: { market_id: string; symbol: string; adapter_id: string; timeframe: string; start?: string; end?: string }) =>
+    request<ReplayRun>("/api/academy/replays", { method: "POST", body: JSON.stringify(b) }),
+  notIntegrated: () => request<NotIntegratedTool[]>("/api/ai/integrations/not-integrated"),
   checkQuality: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
     request<DataQuality>(`/api/data/quality?${new URLSearchParams(params)}`),
 };

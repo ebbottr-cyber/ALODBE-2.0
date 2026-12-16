@@ -32,6 +32,14 @@ def integrations(services: Svc) -> list[dict]:
     return [i.describe() for i in services.integrations.all()]
 
 
+@router.get("/integrations/not-integrated")
+def not_integrated() -> list[dict]:
+    """Requested tools without an adapter: listed so the panel never implies they exist."""
+    from alodbe.ai.integrations.catalog import NOT_INTEGRATED
+
+    return [dict(item) for item in NOT_INTEGRATED]
+
+
 @router.get("/models")
 def list_models(services: Svc) -> list[dict]:
     return services.models.list()

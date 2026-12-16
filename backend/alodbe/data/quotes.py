@@ -51,6 +51,19 @@ def validate_quote(
         raise DataSourceError("quote_stale_or_future")
 
 
+def provider_source_ids(provider: object) -> frozenset[str]:
+    """Source identities a provider may legitimately return (a composite lists each)."""
+    ids = getattr(provider, "source_ids", None)
+    if ids:
+        return frozenset(ids)
+    return frozenset((provider.source_id,))  # type: ignore[attr-defined]
+
+
+def check_quote_source(provider: object, quote: ExecutionQuote) -> None:
+    if quote.source_id not in provider_source_ids(provider):
+        raise DataSourceError("quote_source_mismatch")
+
+
 class QuoteRegistry:
     """Only explicitly registered, server-controlled sources may supply a fill quote."""
 
@@ -71,7 +84,6 @@ class QuoteRegistry:
         if provider is None:
             raise DataSourceError("execution_quote_source_not_configured")
         quote = provider.quote(symbol, side)
-        if quote.source_id != provider.source_id:
-            raise DataSourceError("quote_source_mismatch")
+        check_quote_source(provider, quote)
         validate_quote(quote, market_id, symbol, side, quantity, self._clock.now())
         return quote

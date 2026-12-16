@@ -60,6 +60,7 @@ export interface RiskLimits {
   max_daily_loss: string;
   allow_short: boolean;
   enforce_session: boolean;
+  max_drawdown_pct?: string;
 }
 
 export interface RiskOverview {
@@ -487,3 +488,120 @@ export interface OptimizationRun {
     final_test?: { candidate: OptimizationMetrics; baseline: OptimizationMetrics; cost_stress: OptimizationMetrics };
   } | null;
 }
+
+// --- V2.0.025: per-market screens, replay research, chart history -----------------
+export interface AutoTrade {
+  id: number;
+  market_id: string;
+  account_id: number;
+  symbol: string;
+  direction: "long" | "short";
+  strategy_id: string;
+  entry_price: string;
+  quantity: string;
+  stop_price: string;
+  take_price: string;
+  opened_at: string;
+  exit_price: string | null;
+  exit_reason: string | null;
+  closed_at: string | null;
+  net_pnl: string | null;
+  status: "open" | "closed";
+}
+
+export interface AutoWorkerStatus {
+  market_id: string;
+  strategy: string;
+  enabled: boolean;
+  thread_alive: boolean;
+  account_id: number | null;
+  state: string;
+  reason: string | null;
+  last_price_at: string | null;
+  last_signal: string | null;
+  last_signal_at: string | null;
+  ai_model: unknown;
+  real_orders_allowed: false;
+}
+
+export interface AutoWorkerDetail {
+  status: AutoWorkerStatus;
+  blocker: string | null;
+  trades: AutoTrade[];
+  academy: Record<string, unknown>;
+}
+
+export interface PaperPosition {
+  symbol: string;
+  quantity: string;
+  avg_price: string;
+  last_price?: string | null;
+  mark_source?: string | null;
+}
+
+export interface ChartBar { t: string; o: string; h: string; l: string; c: string; v: string }
+
+export interface ChartData {
+  market_id: string;
+  adapter_id: string;
+  symbol: string;
+  timeframe: string;
+  bars: ChartBar[];
+  price_kind: "HISTORY";
+  execution_price_source: false;
+}
+
+export interface ReplayTrade {
+  seq: number;
+  entry_at: string;
+  entry_price: string;
+  quantity: string;
+  exit_at: string | null;
+  exit_price: string | null;
+  exit_reason: string | null;
+  commission: string;
+  slippage: string;
+  net_pnl: string | null;
+  status: "open" | "closed";
+}
+
+export interface ReplayMetrics {
+  closed_trades: number;
+  win_rate: string | null;
+  profit_factor: string | null;
+  max_drawdown_pct: string;
+  total_return_pct: string | null;
+  sharpe: string | null;
+  sortino: string | null;
+  ratio_note?: string;
+}
+
+export interface ReplayRun {
+  id: number;
+  market_id: string;
+  symbol: string;
+  adapter_id: string;
+  timeframe: string;
+  currency: string;
+  mode: "REPLAY";
+  status: "completed" | "failed";
+  error: string | null;
+  created_at: string;
+  counts_as_live_performance: false;
+  metrics?: ReplayMetrics | null;
+  data_quality?: string | null;
+  report?: {
+    metrics: ReplayMetrics;
+    trades: ReplayTrade[];
+    open_positions: ReplayTrade[];
+    final_equity: string;
+    net_pnl: string;
+    input_sha256: string;
+    first_bar: string | null;
+    last_bar: string | null;
+    equity_curve: [string, string][];
+    data_quality: { status: string; gap_count: number; corporate_action_count: number };
+  } | null;
+}
+
+export interface NotIntegratedTool { id: string; name: string; state: "NOT_INTEGRATED"; reason: string }

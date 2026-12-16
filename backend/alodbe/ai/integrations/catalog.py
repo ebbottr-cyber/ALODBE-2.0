@@ -157,3 +157,22 @@ ALL_INTEGRATIONS: tuple[type[AIIntegration], ...] = (
     VectorBTIntegration,
     NautilusTraderIntegration,
 )
+
+
+#: Requested tools that are honestly NOT integrated (no adapter, never shown as ready).
+NOT_INTEGRATED: tuple[dict[str, str], ...] = (
+    {
+        "id": "xgboost",
+        "name": "XGBoost",
+        "state": "NOT_INTEGRATED",
+        "reason": "not in the hash-locked Windows dependency set; adding it changes the "
+        "lock, which a safe in-place update refuses (needs a planned dependency release)",
+    },
+    {
+        "id": "freqai",
+        "name": "FreqAI",
+        "state": "NOT_INTEGRATED",
+        "reason": "part of the Freqtrade bot (its own exchange/order stack); excluded by the "
+        "project rule against adding FreqAI and any order-capable component",
+    },
+)

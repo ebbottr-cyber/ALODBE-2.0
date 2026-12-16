@@ -41,6 +41,10 @@ class Settings:
     binance_signal_source: str = "etre_file"
     #: Operator approved the dynamic BEALOD watchlist built by the token scanner.
     bealod_dynamic_watchlist: bool = False
+    #: Operator approved the public bookTicker *stream* (separate from REST approval).
+    binance_stream_approved: bool = False
+    #: Operator approved GeckoTerminal pool discovery (separate from DEX Screener).
+    bealod_gecko_approved: bool = False
     #: Operator-approved licensed quote feeds per equity market (see data/operator_feed).
     quote_feed_markets: tuple[str, ...] = ()
     #: Auto-paper symbol universe, e.g. ("nasdaq=AAPL,MSFT", "bist=THYAO").
@@ -95,6 +99,8 @@ class Settings:
             quote_feed_markets=tuple(v.strip() for v in feeds.split(",") if v.strip()),
             binance_signal_source=os.environ.get("ALODBE_BINANCE_SIGNAL_SOURCE", "etre_file"),
             bealod_dynamic_watchlist=_env_bool("ALODBE_BEALOD_DYNAMIC_WATCHLIST", False),
+            binance_stream_approved=_env_bool("ALODBE_BINANCE_STREAM_APPROVED", False),
+            bealod_gecko_approved=_env_bool("ALODBE_BEALOD_GECKO_APPROVED", False),
             auto_paper_universe=tuple(v.strip() for v in universe.split(";") if v.strip()),
             bealod_size_quotes_approved=_env_bool("ALODBE_BEALOD_SIZE_QUOTES_APPROVED", False),
             auto_paper_autostart=_env_bool("ALODBE_AUTO_PAPER_AUTOSTART", True),

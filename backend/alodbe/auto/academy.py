@@ -41,8 +41,8 @@ def record_feedback(conn: sqlite3.Connection, trade_id: int, recorded_at: str) -
         "INSERT OR IGNORE INTO academy_feedback(trade_id,market_id,account_id,strategy_id,"
         "model_id,symbol,direction,gross_pnl,fees,funding,net_pnl,return_pct,holding_seconds,"
         "exit_reason,regime,signal_correct,fixture,recorded_at,entry_reason,signal_score,"
-        "model_version,risk_pct,mfe_pct,mae_pct) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "model_version,risk_pct,mfe_pct,mae_pct,execution_mode,entry_source,exit_source) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             trade_id,
             t["market_id"],
@@ -68,8 +68,20 @@ def record_feedback(conn: sqlite3.Connection, trade_id: int, recorded_at: str) -
             t["model_version"],
             t["risk_pct"],
             *_excursion(t, Decimal(t["exit_price"])),
+            "LIVE_PAPER",  # only live paper trades ever reach this table
+            _fill_source(conn, t["entry_order_id"]),
+            _fill_source(conn, t["exit_order_id"]),
         ),
     )
+
+
+def _fill_source(conn: sqlite3.Connection, order_id: int | None) -> str | None:
+    if order_id is None:
+        return None
+    row = conn.execute(
+        "SELECT price_source FROM paper_fills WHERE order_id=? ORDER BY id LIMIT 1", (order_id,)
+    ).fetchone()
+    return str(row["price_source"]) if row else None
 
 
 def _excursion(t: sqlite3.Row, exit_price: Decimal) -> tuple[str | None, str | None]:

@@ -3,7 +3,7 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.023 Academy, sürekli öğrenme ve strateji optimizasyonu adayı (paket sürümü 2.0.23).** Kaynak kodu Paper ve
+> **Durum: V2.0.025 piyasa verisi kurtarma ve profesyonel terminal adayı (paket sürümü 2.0.25).** Kaynak kodu Paper ve
 > araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
 > otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
 
@@ -25,6 +25,13 @@ eski Cyberbot kodu kullanılmaz.
   sürüklenme analizi (en az 30 işlem); yeniden eğitim/karantina yalnızca öneri kuyruğu.
 - V2.0.023: walk-forward strateji optimizasyonu (5 aile, embargo, ayrı son test, maliyet
   stresi, Monte Carlo, baseline karşılaştırması); sonuç rapordur, strateji değiştirmez.
+- V2.0.025: Binance bookTicker WebSocket akışı (ayrı operatör onayı, REST yedeği,
+  sembol başına önbellek, kopuşta fiyat geçersizleştirme, üstel yeniden bağlanma,
+  418/429 Retry-After bekleme); BEALOD için GeckoTerminal trending/new pools (ayrı
+  onay, DEX Screener yedeği, 403/429 bekleme, kaynak sağlığı, gerçek işlem tutarında
+  round-trip kotasyonu); hisse REPLAY araştırması (SMA20/50, sonraki açılışta dolum,
+  merkezi risk boyutlandırması, metrikler, veri boşluğu/kurumsal işlem uyarısı, canlı
+  defterden ayrı tablolar); Academy V2 LIVE_PAPER/REPLAY ayrımı; piyasa başına ekranlar.
 - Panel: V131 için uygulamaya ait türetilmiş katalog (arşive yazılmaz); `/api/dashboard`
   tam tablo taraması yapmaz.
 - LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma

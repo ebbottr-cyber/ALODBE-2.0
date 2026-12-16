@@ -1,6 +1,9 @@
 """BEALOD meme-coin scanner, token risk checks and the dynamic watchlist.
 
 Sources (free, keyless, read-only; each needs the operator's Solana source approval):
+* GeckoTerminal ``/networks/solana/trending_pools`` and ``/new_pools`` (about 30
+  req/min), only when the operator separately approved GeckoTerminal discovery;
+  DEX Screener stays the fallback whenever GeckoTerminal yields no candidate;
 * DEX Screener ``/token-profiles/latest/v1`` (60 req/min) for newly listed Solana
   tokens and ``/tokens/v1/solana/<mints>`` (300 req/min) for their pools;
 * Solana JSON-RPC ``getAccountInfo`` (jsonParsed) for mint and freeze authorities,
@@ -31,10 +34,13 @@ from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
 from alodbe.data.candles import _get_json
 from alodbe.data.jupiter_quotes import STABLE_MINTS, WSOL_MINT, _rpc
-from alodbe.markets.gecko_discovery import TRENDING_URL, NEW_POOLS_URL, normalize_pools
 from alodbe.markets.bealod_shadow import _ADDRESS, MAX_WATCHES, Watch
+from alodbe.markets.bealod_strategy import LEGACY_BUDGET_USD
+from alodbe.markets.gecko_discovery import NEW_POOLS_URL, TRENDING_URL, normalize_pools
 
 log = logging.getLogger(__name__)
+
+SOURCE_PAUSE_SECONDS = 600
 
 PROFILES_URL = "https://api.dexscreener.com/token-profiles/latest/v1"
 TOKENS_URL = "https://api.dexscreener.com/tokens/v1/solana/"
@@ -62,6 +68,7 @@ class ScanLimits:
     min_txns_h24: int = 200
     min_age: timedelta = timedelta(hours=24)
     max_round_trip_loss: Decimal = Decimal("0.05")
+    #: Probe size; the service passes the real paper trade size (``REAL_TRADE_LIMITS``).
     round_trip_usd: Decimal = Decimal(50)
     max_profiles: int = 30
     max_risk_checks: int = 5
@@ -198,6 +205,10 @@ def mint_checks(c: Candidate, account: object) -> None:
         c.reasons.append("risky_token_extension")
 
 
+#: Round-trip quote at the real BEALOD paper trade size (stricter than a small probe).
+REAL_TRADE_LIMITS = ScanLimits(round_trip_usd=LEGACY_BUDGET_USD)
+
+
 class BealodScanner:
     def __init__(
         self,
@@ -209,8 +220,15 @@ class BealodScanner:
         rpc: Callable[[str, list], object] = _rpc,
         limits: ScanLimits | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        gecko_approved: bool = False,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.db = db
+        self.gecko_approved = gecko_approved
+        self._monotonic = monotonic
+        #: Per-source pause after 403/418/429 (monotonic deadline) and health record.
+        self._paused_until: dict[str, float] = {}
+        self.source_health: dict[str, dict[str, Any]] = {}
         self.clock = clock
         self.quotes = quotes
         self._get = get_json
@@ -237,39 +255,109 @@ class BealodScanner:
         finally:
             self._lock.release()
 
-    def _scan(self) -> dict[str, Any]:
-        now = self.clock.now()
-        source = "geckoterminal"
-        errors = []
-        pools = []
+    # -- sources -----------------------------------------------------------------
+
+    def _fetch(self, source: str, url: str) -> object:
+        """One request, honouring a previous refusal; records the source's health."""
+        now = self._monotonic()
+        if now < self._paused_until.get(source, float("-inf")):
+            raise DataSourceError(f"{source}_paused_after_refusal")
+        health = self.source_health.setdefault(source, {"ok": 0, "errors": 0})
+        try:
+            payload = self._get(url)
+        except (OSError, ValueError, DataSourceError) as exc:
+            code = getattr(exc, "code", None)
+            health["errors"] += 1
+            health["last_error"] = f"{type(exc).__name__}:{code or ''}"
+            health["last_error_at"] = utc_iso(self.clock.now())
+            health["last_ok"] = False
+            if code in (403, 418, 429):
+                headers = getattr(exc, "headers", None)
+                raw = headers.get("Retry-After", "") if headers else ""
+                pause = max(SOURCE_PAUSE_SECONDS, int(raw) if str(raw).isdigit() else 0)
+                self._paused_until[source] = self._monotonic() + pause
+                health["paused_seconds"] = pause
+            raise
+        health["ok"] += 1
+        health["last_ok_at"] = utc_iso(self.clock.now())
+        health["last_ok"] = True
+        health.pop("paused_seconds", None)
+        return payload
+
+    def _mark_malformed(self, source: str) -> None:
+        health = self.source_health.setdefault(source, {"ok": 0, "errors": 0})
+        health["ok"] -= 1  # the response arrived but was unusable
+        health["errors"] += 1
+        health["last_error"] = "MalformedPayload:"
+        health["last_error_at"] = utc_iso(self.clock.now())
+        health["last_ok"] = False
+
+    def _gecko(self, now: datetime, errors: list[str]) -> dict[str, Candidate]:
+        pools: list[dict] = []
         for url in (TRENDING_URL, NEW_POOLS_URL):
             try:
-                pools.extend(normalize_pools(self._get(url)))
+                payload = self._fetch("geckoterminal", url)
+                try:
+                    pools.extend(normalize_pools(payload))
+                except ValueError:
+                    self._mark_malformed("geckoterminal")
+                    raise
             except (OSError, ValueError, DataSourceError) as exc:
-                errors.append(f"{type(exc).__name__}:{getattr(exc, 'code', '')}")
+                errors.append(f"geckoterminal:{type(exc).__name__}:{getattr(exc, 'code', '')}")
+                if str(exc).endswith("_paused_after_refusal") or getattr(exc, "code", 0) in (
+                    403,
+                    418,
+                    429,
+                ):
+                    break  # never hammer a refusing source
             if url == TRENDING_URL:
-                self._sleep(2.1)
-        candidates = parse_pairs(pools, now)
+                self._sleep(2.1)  # stay under GeckoTerminal's public rate limit
+        seen: set[str] = set()
+        unique = []
+        for pool in pools:  # trending and new lists can repeat a pool
+            if pool["pairAddress"] not in seen:
+                seen.add(pool["pairAddress"])
+                unique.append(pool)
+        return parse_pairs(unique, now)
+
+    def _dexscreener(
+        self, now: datetime, errors: list[str]
+    ) -> dict[str, Candidate] | dict[str, Any]:
+        try:
+            profiles = self._fetch("dexscreener", PROFILES_URL)
+        except (OSError, ValueError, DataSourceError) as exc:
+            errors.append(f"dexscreener:{type(exc).__name__}:{getattr(exc, 'code', '')}")
+            return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
+        mints: list[str] = []
+        for p in profiles if isinstance(profiles, list) else []:
+            if isinstance(p, dict) and p.get("chainId") == "solana":
+                mint = p.get("tokenAddress")
+                if isinstance(mint, str) and _ADDRESS.fullmatch(mint) and mint not in mints:
+                    mints.append(mint)
+        mints = mints[: self.limits.max_profiles]
+        if not mints:
+            return {"status": "NO_SOLANA_PROFILES", "candidates": 0}
+        self._sleep(1.0)  # respect DEX Screener's per-endpoint limits
+        try:
+            return parse_pairs(self._fetch("dexscreener", TOKENS_URL + ",".join(mints)), now)
+        except (OSError, ValueError, DataSourceError) as exc:
+            errors.append(f"dexscreener:{type(exc).__name__}:{getattr(exc, 'code', '')}")
+            return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
+
+    def _scan(self) -> dict[str, Any]:
+        now = self.clock.now()
+        errors: list[str] = []
+        candidates: dict[str, Candidate] = {}
+        source = "dexscreener"
+        if self.gecko_approved:
+            candidates = self._gecko(now, errors)
+            source = "geckoterminal"
         if not candidates:
             source = "dexscreener"
-            try:
-                profiles = self._get(PROFILES_URL)
-            except (OSError, ValueError, DataSourceError) as exc:
-                return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
-            mints: list[str] = []
-            for p in profiles if isinstance(profiles, list) else []:
-                if isinstance(p, dict) and p.get("chainId") == "solana":
-                    mint = p.get("tokenAddress")
-                    if isinstance(mint, str) and _ADDRESS.fullmatch(mint) and mint not in mints:
-                        mints.append(mint)
-            mints = mints[: self.limits.max_profiles]
-            if not mints:
-                return {"status": "NO_SOLANA_PROFILES", "candidates": 0}
-            self._sleep(1.0)  # respect DEX Screener's per-endpoint limits
-            try:
-                candidates = parse_pairs(self._get(TOKENS_URL + ",".join(mints)), now)
-            except (OSError, ValueError, DataSourceError) as exc:
-                return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
+            found = self._dexscreener(now, errors)
+            if "status" in found:  # an outcome, not candidates
+                return {**found, "source_errors": errors, "sources": self.sources()}
+            candidates = found  # type: ignore[assignment]
         for c in candidates.values():
             market_checks(c, now, self.limits)
             c.unverified.extend(ALWAYS_UNVERIFIED)
@@ -295,7 +383,36 @@ class BealodScanner:
         counts: dict[str, int] = {}
         for c in candidates.values():
             counts[c.status] = counts.get(c.status, 0) + 1
-        return {"status": "SCANNED", "source": source, "source_errors": errors, "candidates": len(candidates), "by_status": counts}
+        return {
+            "status": "SCANNED",
+            "source": source,
+            "source_errors": errors,
+            "sources": self.sources(),
+            "candidates": len(candidates),
+            "by_status": counts,
+        }
+
+    def sources(self) -> dict[str, Any]:
+        """Per-source health; GeckoTerminal shows NOT_APPROVED unless approved."""
+        now = self._monotonic()
+        out: dict[str, Any] = {}
+        for name in ("geckoterminal", "dexscreener"):
+            if name == "geckoterminal" and not self.gecko_approved:
+                out[name] = {"state": "NOT_APPROVED"}
+                continue
+            health = dict(self.source_health.get(name, {"ok": 0, "errors": 0}))
+            paused = self._paused_until.get(name, float("-inf")) - now
+            if paused > 0:
+                state = "PAUSED_RATE_LIMIT"
+                health["pause_remaining_seconds"] = round(paused)
+            elif not health["ok"] and not health["errors"]:
+                state = "NOT_RUN"
+            elif health.get("last_ok") is False:
+                state = "DEGRADED"
+            else:
+                state = "OK"
+            out[name] = {"state": state, **health}
+        return out
 
     def _persist(self, candidates, now: datetime) -> None:
         stamp = utc_iso(now)

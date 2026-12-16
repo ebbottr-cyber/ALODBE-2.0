@@ -35,7 +35,12 @@ from alodbe.auto.trades import (
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
-from alodbe.data.quotes import ExecutionQuote, QuoteProvider, validate_quote
+from alodbe.data.quotes import (
+    ExecutionQuote,
+    QuoteProvider,
+    check_quote_source,
+    validate_quote,
+)
 from alodbe.markets.base import MarketEngine, OrderRequest, OrderValidationError
 from alodbe.paper.ledger import LedgerError, PaperLedger
 from alodbe.risk.manager import RiskManager
@@ -442,8 +447,7 @@ class QuoteDrivenAutomation:
     def _quote(self, symbol: str, side: str, qty: Decimal, clock: Clock) -> ExecutionQuote:
         assert self.provider is not None
         q = self.provider.quote(symbol, side)
-        if q.source_id != self.provider.source_id:
-            raise DataSourceError("quote_source_mismatch")
+        check_quote_source(self.provider, q)
         validate_quote(q, self.market_id, symbol, side, qty, clock.now())
         return q
 

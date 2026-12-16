@@ -663,3 +663,24 @@ def test_trailing_stop_only_tightens_and_records_excursion(nasdaq_auto):
     assert D(row["mfe_pct"]) == ((D("140.00") - entry) / entry * 100).quantize(D("0.0001"))
     assert D(row["mae_pct"]) <= 0
     assert row["entry_reason"].startswith("SMA20_ABOVE_SMA50") and row["signal_score"] is not None
+
+
+def test_academy_v2_marks_live_paper_sources_and_refuses_duplicates(nasdaq_auto):
+    """V2.0.025: each live row says LIVE_PAPER and its fill sources; no duplicate feedback."""
+    services, worker, quotes, clock, account_id = nasdaq_auto
+    worker.run_cycle()
+    clock.set(clock.now() + timedelta(seconds=30))
+    quotes.set("AAPL", "146.00", "146.10")
+    worker.run_cycle()
+    trade = _trade(services, account_id)
+    assert trade["status"] == "closed"
+    with services.db.transaction() as conn:
+        academy.record_feedback(conn, trade["id"], "2026-12-15T15:10:00+00:00")  # replayed
+    with services.db.connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM academy_feedback WHERE trade_id=?", (trade["id"],)
+        ).fetchall()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["execution_mode"] == "LIVE_PAPER"
+    assert row["entry_source"] == "fixture:quotes" and row["exit_source"] == "fixture:quotes"

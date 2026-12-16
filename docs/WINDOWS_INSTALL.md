@@ -135,7 +135,7 @@ activated). Ends with `VERIFY_PASS`.
 
 ## In-place update from V2.0.014
 
-Package: `ALODBE-V2.0.023-Update.zip` from the successful CI run, with
+Package: `ALODBE-2.0-V2.0.025-Windows.zip` from the successful CI run (Turkish guide: `docs/KURULUM_TR.md`), with
 its `.sha256` and `.commit` files. Verify the hash first, extract it to a
 staging directory **outside** `C:\ALODBE-2.0`, stop the backend (Ctrl+C), then:
 

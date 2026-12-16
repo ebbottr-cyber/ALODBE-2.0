@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -179,3 +181,76 @@ def get_optimization(services: Svc, run_id: int) -> dict:
         return services.optimizations.get(run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="optimization_not_found") from exc
+
+
+class ReplayBody(BaseModel):
+    market_id: str = Field(max_length=40)
+    symbol: str = Field(min_length=1, max_length=64)
+    adapter_id: str = Field(max_length=80)
+    timeframe: str = Field(default="1d", max_length=4)
+    start: datetime | None = None
+    end: datetime | None = None
+    initial_cash: Decimal | None = Field(default=None, gt=0, le=10**9)
+    fee_bps: Decimal | None = Field(default=None, ge=0, lt=1000)
+    slippage_bps: Decimal | None = Field(default=None, ge=0, lt=1000)
+
+
+@academy_router.post("/replays")
+def run_replay(services: Svc, body: ReplayBody) -> dict:
+    """Equity REPLAY research run (BIST/NASDAQ/NYSE/XETRA); never touches the paper ledger."""
+    get_engine(services, body.market_id)
+    try:
+        return services.replays.run(
+            body.market_id,
+            body.symbol,
+            body.adapter_id,
+            body.timeframe,
+            body.start,
+            body.end,
+            body.initial_cash,
+            body.fee_bps,
+            body.slippage_bps,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="unknown_data_source") from exc
+    except ValueError as exc:  # includes ResearchBlocked and invalid parameters
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@academy_router.get("/replays")
+def list_replays(services: Svc, market_id: str | None = None) -> list[dict]:
+    return services.replays.list(market_id)
+
+
+@academy_router.get("/replays/{run_id}")
+def get_replay(services: Svc, run_id: int) -> dict:
+    try:
+        return services.replays.get(run_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="replay_not_found") from exc
+
+
+@academy_router.get("/v2")
+def academy_v2(services: Svc, mode: str = "all", limit: int = 100) -> dict:
+    """Academy V2: LIVE_PAPER feedback and REPLAY research, always kept apart."""
+    if mode not in ("all", "live", "replay"):
+        raise HTTPException(status_code=422, detail="mode_must_be_all_live_or_replay")
+    limit = max(1, min(limit, 500))
+    live: list[dict] = []
+    replay: list[dict] = []
+    if mode in ("all", "live"):
+        with services.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM academy_feedback ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        for r in rows:
+            item = dict(r)
+            item["execution_mode"] = item.get("execution_mode") or "LIVE_PAPER"
+            live.append(item)
+    if mode in ("all", "replay"):
+        replay = services.replays.academy_rows(limit)
+    return {
+        "live_paper": live,
+        "replay": replay,
+        "note": "REPLAY rows are research results and never count as live performance.",
+    }

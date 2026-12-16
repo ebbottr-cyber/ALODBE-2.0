@@ -34,7 +34,8 @@ FULL_EXTRAS = "ai-lightgbm,ai-river,ai-qlib,ai-torch,ai-rl,ai-vectorbt,ai-nautil
 FULL_LOCK = "backend/requirements/windows-py312-full.lock"
 BUILD_LOCK = "backend/requirements/windows-py312-build.lock"
 GIB = 1024**3
-OPERATOR_SCHEMA = "alodbe.operator_config.v3"
+OPERATOR_SCHEMA = "alodbe.operator_config.v4"
+V3_OPERATOR_SCHEMA = "alodbe.operator_config.v3"
 V2_OPERATOR_SCHEMA = "alodbe.operator_config.v2"
 LEGACY_OPERATOR_SCHEMA = "alodbe.operator_config.v1"
 EQUITY_MARKETS = ("bist", "nasdaq", "nyse", "xetra")
@@ -50,6 +51,8 @@ V2_DEFAULTS = {
     "etre_signal_file": None,
 }
 V3_DEFAULTS = {"binance_signal_source": "etre_file", "bealod_dynamic_watchlist": False}
+#: V2.0.025 sources: each is a separate, explicit approval and stays off on upgrade.
+V4_DEFAULTS = {"binance_stream_approved": False, "bealod_gecko_approved": False}
 OPERATOR_FILE = "operator-config.json"
 OFFICE_SECRET = "office_read.dpapi"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -72,6 +75,8 @@ def operator_config(
     etre_signal_file: str | None = None,
     binance_signal_source: str = "etre_file",
     bealod_dynamic_watchlist: bool = False,
+    binance_stream: bool = False,
+    bealod_gecko: bool = False,
 ) -> dict:
     """Operator-approved runtime choices. Everything defaults to off.
 
@@ -118,6 +123,10 @@ def operator_config(
         raise ValueError("ALODBE_TREND_V1_REQUIRES_BINANCE_APPROVAL")
     if bealod_dynamic_watchlist and not solana_observations:
         raise ValueError("BEALOD_DYNAMIC_WATCHLIST_REQUIRES_SOLANA_APPROVAL")
+    if binance_stream and not binance_observations:
+        raise ValueError("BINANCE_STREAM_REQUIRES_BINANCE_APPROVAL")
+    if bealod_gecko and not bealod_dynamic_watchlist:
+        raise ValueError("BEALOD_GECKO_REQUIRES_DYNAMIC_WATCHLIST")
     if bealod_auto_scan and not (
         solana_observations and (watchlist or bealod_dynamic_watchlist)
     ):
@@ -151,6 +160,8 @@ def operator_config(
         "etre_signal_file": signal_file,
         "binance_signal_source": binance_signal_source,
         "bealod_dynamic_watchlist": bool(bealod_dynamic_watchlist),
+        "binance_stream_approved": bool(binance_stream),
+        "bealod_gecko_approved": bool(bealod_gecko),
         "real_orders_allowed": False,
     }
 
@@ -164,7 +175,10 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         raw = {**V2_DEFAULTS, **raw, "schema": V2_OPERATOR_SCHEMA}
     if raw.get("schema") == V2_OPERATOR_SCHEMA:
         # V2.0.014 file: the V2.0.015 choices (trend source, dynamic watchlist) stay off.
-        raw = {**V3_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
+        raw = {**V3_DEFAULTS, **raw, "schema": V3_OPERATOR_SCHEMA}
+    if raw.get("schema") == V3_OPERATOR_SCHEMA:
+        # V2.0.015..V2.0.023 file: the V2.0.025 sources (stream, GeckoTerminal) stay off.
+        raw = {**V4_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
     if raw.get("schema") != OPERATOR_SCHEMA or raw.get("real_orders_allowed") is not False:
         raise ValueError("OPERATOR_CONFIG_INVALID")
     checked = operator_config(
@@ -182,6 +196,8 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         etre_signal_file=raw["etre_signal_file"],
         binance_signal_source=raw["binance_signal_source"],
         bealod_dynamic_watchlist=raw["bealod_dynamic_watchlist"] is True,
+        binance_stream=raw["binance_stream_approved"] is True,
+        bealod_gecko=raw["bealod_gecko_approved"] is True,
     )
     if checked != raw:
         raise ValueError("OPERATOR_CONFIG_INVALID")
@@ -388,6 +404,10 @@ def runtime_env(
     env["ALODBE_BEALOD_DYNAMIC_WATCHLIST"] = str(
         approved.get("bealod_dynamic_watchlist") is True
     ).lower()
+    env["ALODBE_BINANCE_STREAM_APPROVED"] = str(
+        approved.get("binance_stream_approved") is True
+    ).lower()
+    env["ALODBE_BEALOD_GECKO_APPROVED"] = str(approved.get("bealod_gecko_approved") is True).lower()
     return env
 
 
@@ -528,6 +548,8 @@ def install(args: argparse.Namespace) -> None:
         etre_signal_file=args.etre_signal_file,
         binance_signal_source=args.binance_signal_source,
         bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
+        binance_stream=args.approve_binance_stream,
+        bealod_gecko=args.approve_bealod_gecko,
     )
     office_token = read_token_from_stdin() if args.office_read_token_stdin else None
     required = (12 if args.profile == "full" else 2) * GIB
@@ -704,6 +726,8 @@ def configure(args: argparse.Namespace) -> None:
         etre_signal_file=args.etre_signal_file,
         binance_signal_source=args.binance_signal_source,
         bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
+        binance_stream=args.approve_binance_stream,
+        bealod_gecko=args.approve_bealod_gecko,
     )
     secret = root / "secrets" / OFFICE_SECRET
     no_reparse(secret)
@@ -1069,6 +1093,67 @@ def update(args: argparse.Namespace) -> None:
     print("UPDATE_PASS")
 
 
+def manual_backup(args: argparse.Namespace) -> Path:
+    """Verified backup of code, receipt, operator config and database (backend stopped)."""
+    require_windows()
+    root, receipt, _ = load_install(Path(os.path.abspath(args.root)))
+    check_port(receipt["port"])
+    manifest = verified_manifest(root, receipt["commit"])
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-manual-" + receipt["commit"][:12]
+    backup = backup_install(root, list(manifest["files"]), stamp)
+    verify_backup(backup)
+    print("BACKUP:", backup)
+    print("BACKUP_PASS")
+    return backup
+
+
+def rollback(args: argparse.Namespace) -> None:
+    """Return to the release saved in an update backup. Nothing is deleted.
+
+    The current state is backed up first. The database is replaced by the backed-up one
+    only with ``--restore-database`` (paper activity after that backup then lives only
+    in the safety backup); without it the rollback refuses a database the older
+    release cannot open.
+    """
+    require_windows()
+    root, receipt, _ = load_install(Path(os.path.abspath(args.root)))
+    check_port(receipt["port"])
+    name = args.backup
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-z-]{1,40}", name):
+        raise ValueError("ROLLBACK_BACKUP_NAME_INVALID")
+    backup = root / "backups" / name
+    no_reparse(backup)
+    verify_backup(backup)
+    target = verified_manifest(backup / "code", None)
+    if target["commit"] == receipt["commit"]:
+        raise ValueError("ROLLBACK_TARGET_IS_CURRENT_RELEASE")
+    current = verified_manifest(root, receipt["commit"])
+    for lock in (FULL_LOCK, BUILD_LOCK):
+        if target["files"].get(lock) != current["files"][lock]:
+            raise ValueError("ROLLBACK_DEPENDENCY_LOCK_DIFFERS")
+    database = root / "var" / "alodbe.db"
+    saved_schema = database_fingerprint(backup / "alodbe.db")["schema_version"]
+    live_schema = database_fingerprint(database)["schema_version"]
+    if live_schema > saved_schema and not args.restore_database:
+        raise ValueError("ROLLBACK_REQUIRES_DATABASE_RESTORE_FLAG")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-pre-rollback-" + receipt["commit"][:12]
+    safety = backup_install(root, list(current["files"]), stamp)
+    verify_backup(safety)
+    print("ROLLBACK_SAFETY_BACKUP:", safety, flush=True)
+    history = root / "var" / "history" / "v131.sqlite3"
+    history_before = history_identity(history)
+    restore_install(
+        root, backup, list(target["files"]), list(current["files"]), args.restore_database
+    )
+    reinstall_project(root, receipt["profile"])
+    verified_manifest(root, target["commit"])
+    if history_identity(history) != history_before:
+        raise RuntimeError("ROLLBACK_CHANGED_V131_HISTORY")
+    print("ROLLBACK_TO:", target["commit"])
+    print("ROLLBACK_DATABASE_RESTORED:", bool(args.restore_database))
+    print("ROLLBACK_PASS")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1096,6 +1181,8 @@ def main() -> None:
             "--binance-signal-source", choices=BINANCE_SIGNAL_SOURCES, default="etre_file"
         )
         parser_.add_argument("--bealod-dynamic-watchlist", action="store_true")
+        parser_.add_argument("--approve-binance-stream", action="store_true")
+        parser_.add_argument("--approve-bealod-gecko", action="store_true")
     change.add_argument("--keep-office-read-token", action="store_true")
     commands.add_parser("start")
     commands.add_parser("verify")
@@ -1106,6 +1193,12 @@ def main() -> None:
     upgrade.add_argument("--root", required=True)
     upgrade.add_argument("--commit", required=True)
     upgrade.add_argument("--installed-commit", required=True)
+    save = commands.add_parser("backup")
+    save.add_argument("--root", required=True)
+    back = commands.add_parser("rollback")
+    back.add_argument("--root", required=True)
+    back.add_argument("--backup", required=True)
+    back.add_argument("--restore-database", action="store_true")
     args = parser.parse_args()
     if args.command == "install":
         install(args)
@@ -1118,6 +1211,12 @@ def main() -> None:
         return
     if args.command == "update":
         update(args)
+        return
+    if args.command == "backup":
+        manual_backup(args)
+        return
+    if args.command == "rollback":
+        rollback(args)
         return
     if args.command == "smoke-child":
         require_windows()

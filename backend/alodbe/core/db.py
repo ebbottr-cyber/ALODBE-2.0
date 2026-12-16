@@ -468,6 +468,55 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX strategy_optimizations_market ON strategy_optimizations(market_id, id)
         """,
     ),
+    (
+        13,
+        # V2.0.025: equity REPLAY research runs, stored apart from the live paper ledger
+        # (no paper_accounts / paper_orders reference). Academy V2 marks every live row
+        # with its execution mode and price sources; legacy rows stay NULL (= live paper).
+        """
+        CREATE TABLE replay_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL CHECK (market_id IN ('bist','nasdaq','nyse','xetra')),
+            symbol TEXT NOT NULL,
+            adapter_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            strategy_id TEXT NOT NULL,
+            strategy_version TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK (mode = 'REPLAY'),
+            currency TEXT NOT NULL,
+            config TEXT NOT NULL,
+            input_sha256 TEXT,
+            status TEXT NOT NULL CHECK (status IN ('completed','failed')),
+            report TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX replay_runs_market ON replay_runs(market_id, id);
+        CREATE TABLE replay_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL REFERENCES replay_runs(id),
+            seq INTEGER NOT NULL,
+            market_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            entry_at TEXT NOT NULL,
+            entry_price TEXT NOT NULL,
+            exit_at TEXT,
+            exit_price TEXT,
+            quantity TEXT NOT NULL,
+            commission TEXT NOT NULL,
+            slippage TEXT NOT NULL,
+            net_pnl TEXT,
+            entry_reason TEXT NOT NULL,
+            exit_reason TEXT,
+            status TEXT NOT NULL CHECK (status IN ('open','closed')),
+            UNIQUE(run_id, seq)
+        );
+        ALTER TABLE academy_feedback ADD COLUMN execution_mode TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN entry_source TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN exit_source TEXT
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

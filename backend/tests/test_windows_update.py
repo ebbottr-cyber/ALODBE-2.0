@@ -166,7 +166,7 @@ def test_update_backs_up_migrates_and_preserves_ledger_and_history(deploy, insta
     assert not (root / "backend/alodbe/gone.py").exists()
     assert json.loads((root / "release-manifest.json").read_text())["commit"] == NEW
     operator = json.loads((root / deploy.OPERATOR_FILE).read_text())
-    assert operator["schema"] == "alodbe.operator_config.v3"
+    assert operator["schema"] == "alodbe.operator_config.v4"
     assert operator["binance_observations_approved"] is True  # kept
     assert operator["binance_signal_source"] == "etre_file"  # new choice off
     db = deploy.database_fingerprint(root / "var" / "alodbe.db")
@@ -247,3 +247,41 @@ def test_ledger_change_is_detected(deploy, installed):
     conn.close()
     with pytest.raises(RuntimeError, match="UPDATE_CHANGED_EXISTING_TABLE: paper_accounts"):
         deploy.check_preserved(before, deploy.database_fingerprint(database), migrated=True)
+
+
+def test_manual_backup_and_rollback_keep_data_and_need_explicit_db_restore(
+    deploy, installed, capsys
+):
+    """V2.0.025: operator rollback to the release saved by an update; nothing is deleted."""
+    root, _, calls = installed
+    deploy.smoke = lambda *a: None
+    deploy.update(_args(root=str(root)))
+    update_backup = json.loads((root / deploy.RUNTIME).read_text())["update_backup"]
+    name = Path(update_backup).name
+    history = (root / "var" / "history" / "v131.sqlite3").read_bytes()
+
+    manual = deploy.manual_backup(Namespace(root=str(root)))
+    assert "BACKUP_PASS" in capsys.readouterr().out
+    deploy.verify_backup(manual)
+
+    args = Namespace(root=str(root), backup=name, restore_database=False)
+    with pytest.raises(ValueError, match="ROLLBACK_REQUIRES_DATABASE_RESTORE_FLAG"):
+        deploy.rollback(args)  # migrated database is newer than the old release
+    for bad in ("../x", "nope", "20261216T000000Z-../../x"):
+        with pytest.raises(ValueError, match="ROLLBACK_BACKUP_NAME_INVALID"):
+            deploy.rollback(Namespace(root=str(root), backup=bad, restore_database=True))
+
+    deploy.rollback(Namespace(root=str(root), backup=name, restore_database=True))
+    out = capsys.readouterr().out
+    assert "ROLLBACK_PASS" in out and "ROLLBACK_TO: " + OLD in out
+    assert json.loads((root / deploy.RUNTIME).read_text())["commit"] == OLD
+    deploy.verified_manifest(root, OLD)
+    assert deploy.database_fingerprint(root / "var" / "alodbe.db")["schema_version"] == 8
+    assert (root / "var" / "history" / "v131.sqlite3").read_bytes() == history
+    # every earlier state is still on disk: update backup, manual backup, safety backup
+    names = sorted(p.name for p in (root / "backups").iterdir())
+    assert len(names) == 3 and any("-pre-rollback-" in n for n in names)
+    safety = next(p for p in (root / "backups").iterdir() if "-pre-rollback-" in p.name)
+    saved = deploy.database_fingerprint(safety / "alodbe.db")
+    assert saved["schema_version"] == MIGRATIONS[-1][0]  # migrated DB kept, not deleted
+    assert calls[-1] == ("pip", "full")

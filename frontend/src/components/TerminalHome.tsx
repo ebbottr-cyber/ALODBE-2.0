@@ -1,6 +1,7 @@
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
+import type { TabId } from "../App";
 
 function money(value: string | number, currency: string) {
   const amount = Number(value);
@@ -43,6 +44,8 @@ export const AUTO_STATE_LABELS: Record<string, string> = {
   ERROR: "Hata",
 };
 
+const MARKET_TABS = ["bealod_solana", "binance_futures", "bist", "nasdaq", "nyse", "xetra"];
+
 const MODEL_LABELS: Record<string, string> = {
   MODEL_NOT_CONNECTED: "Model bağlı değil",
   MODEL_PROMOTED_INFERENCE_NOT_CONNECTED: "Terfi edilmiş model; çıkarım bağlı değil",
@@ -71,7 +74,7 @@ const NEWS_LABELS = {
   local_snapshot: "Yerel haber kaydı",
 };
 
-export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper" | "ai" | "office" | "equity") => void }) {
+export function TerminalHome({ navigate }: { navigate: (tab: TabId) => void }) {
   const { data, error, loading, reload } = useApi(api.dashboard, 15000);
   if (error) return <section className="card"><h2>Terminal özeti</h2><p role="alert" className="error">Durum alınamadı: {error}</p><button onClick={reload}>Tekrar dene</button></section>;
   if (!data || !data.portfolio) return <p>{loading ? "Terminal yükleniyor…" : "Terminal özeti mevcut değil."}</p>;
@@ -81,7 +84,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
     <section className="terminal-home">
       <section className="market-status-strip" aria-label="Piyasa motor durumları">
         {data.markets.map((m) => (
-          <button key={m.id} className="secondary-button" onClick={() => navigate("markets")}>
+          <button key={m.id} className="secondary-button" onClick={() => navigate(MARKET_TABS.includes(m.id) ? (m.id as TabId) : "markets")}>
             <strong>{m.name}</strong>
             <span>{AUTO_STATE_LABELS[m.auto_paper] ?? m.auto_paper}</span>
           </button>
@@ -150,7 +153,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
               <span className="hint">İşlem yok: {(m.blockers.length > 0 ? m.blockers : [m.no_trade_reason]).map(label).join("; ")}</span>
             )}
             </details>
-            <button className="secondary-button" onClick={() => navigate("markets")}>Piyasaları incele</button>
+            <button className="secondary-button" onClick={() => navigate(MARKET_TABS.includes(m.id) ? (m.id as TabId) : "markets")}>Piyasaları incele</button>
           </article>
         ))}
       </div>
@@ -181,7 +184,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
         <article className="card">
           <h3>BEALOD · Solana</h3>
           <dl><dt>Gözlem tarayıcısı</dt><dd>{bealod.worker_running ? "Çalışıyor" : "Kapalı"}</dd><dt>İzlenen coin</dt><dd>{bealod.watches.length}</dd><dt>Pozisyon sınırı</dt><dd>{bealod.max_open_positions}</dd><dt>Otomatik Paper</dt><dd>{AUTO_STATE_LABELS[data.markets.find((x) => x.id === "bealod")?.auto_paper ?? "STOPPED"]}</dd></dl>
-          <button className="secondary-button" onClick={() => navigate("markets")}>Piyasa ayrıntıları</button>
+          <button className="secondary-button" onClick={() => navigate("bealod_solana")}>Piyasa ayrıntıları</button>
         </article>
         <article className="card">
           <h3>Piyasa haberleri</h3>

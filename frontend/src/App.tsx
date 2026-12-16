@@ -1,26 +1,39 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { authenticate, clearAccessToken } from "./api/client";
+import { AIModelsPanel } from "./components/AIModelsPanel";
 import { AIPanel } from "./components/AIPanel";
 import { DataCenterPanel } from "./components/DataCenterPanel";
 import { EquityResearchPanel } from "./components/EquityResearchPanel";
+import { MarketScreen } from "./components/MarketScreen";
 import { MarketsPanel } from "./components/MarketsPanel";
 import { OfficePanel } from "./components/OfficePanel";
 import { PaperPanel } from "./components/PaperPanel";
+import { ReplayPanel } from "./components/ReplayPanel";
 import { RiskPanel } from "./components/RiskPanel";
 import { SystemPanel } from "./components/SystemPanel";
 import { TerminalHome } from "./components/TerminalHome";
 
 const TABS = [
-  { id: "home", label: "Ana Sayfa", el: null },
-  { id: "system", label: "Sistem", el: <SystemPanel /> },
-  { id: "markets", label: "Piyasalar", el: <MarketsPanel /> },
-  { id: "risk", label: "Risk", el: <RiskPanel /> },
+  { id: "home", label: "Dashboard", el: null },
+  { id: "bealod_solana", label: "BEALOD Solana", el: <MarketScreen marketId="bealod_solana" /> },
+  { id: "binance_futures", label: "Binance Futures", el: <MarketScreen marketId="binance_futures" /> },
+  { id: "bist", label: "BIST", el: <MarketScreen marketId="bist" /> },
+  { id: "nasdaq", label: "NASDAQ", el: <MarketScreen marketId="nasdaq" /> },
+  { id: "nyse", label: "NYSE", el: <MarketScreen marketId="nyse" /> },
+  { id: "xetra", label: "XETRA", el: <MarketScreen marketId="xetra" /> },
+  { id: "equity", label: "Hisse Tarayıcı", el: <EquityResearchPanel /> },
+  { id: "ai", label: "Merkezi Akademi", el: <AIPanel /> },
+  { id: "models", label: "AI Modelleri", el: <AIModelsPanel /> },
+  { id: "replay", label: "Replay ve Backtest", el: <ReplayPanel /> },
+  { id: "risk", label: "Risk Yönetimi", el: <RiskPanel /> },
+  { id: "data", label: "Veri Kaynakları", el: <DataCenterPanel /> },
+  { id: "system", label: "Sistem Sağlığı", el: <SystemPanel /> },
+  { id: "markets", label: "Ayarlar", el: <MarketsPanel /> },
   { id: "paper", label: "Paper", el: <PaperPanel /> },
-  { id: "data", label: "Veri Merkezi", el: <DataCenterPanel /> },
-  { id: "equity", label: "Hisse Araştırma", el: <EquityResearchPanel /> },
-  { id: "ai", label: "AI Academy", el: <AIPanel /> },
   { id: "office", label: "AI Office", el: <OfficePanel /> },
 ] as const;
+
+export type TabId = (typeof TABS)[number]["id"];
 
 export default function App() {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("home");

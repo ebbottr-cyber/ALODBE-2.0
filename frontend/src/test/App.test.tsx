@@ -46,7 +46,7 @@ const TEST_TOKEN = "test-only-operator-token-for-fixture";
 async function login() {
   fireEvent.change(screen.getByLabelText("Erişim anahtarı"), { target: { value: TEST_TOKEN } });
   fireEvent.click(screen.getByRole("button", { name: "Giriş yap" }));
-  await screen.findByRole("tab", { name: "Sistem" });
+  await screen.findByRole("tab", { name: "Sistem Sağlığı" });
 }
 
 describe("App", () => {
@@ -57,7 +57,7 @@ describe("App", () => {
     render(<App />);
     expect(screen.getByText("PAPER TRADING")).toBeInTheDocument();
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem Sağlığı" }));
     await waitFor(() => expect(screen.getByText(/FOUNDATION V2.0.001/)).toBeInTheDocument());
     expect(screen.getByText(/gerçek emir yok/)).toBeInTheDocument();
     expect(screen.getAllByText("Bağlı değil").length).toBeGreaterThan(0);
@@ -70,7 +70,7 @@ describe("App", () => {
     }));
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem Sağlığı" }));
     await waitFor(() => expect(screen.getByText(/Backend'e ulaşılamadı: offline/)).toBeInTheDocument());
   });
 
@@ -78,7 +78,7 @@ describe("App", () => {
     mockFetch({ "/api/health/detailed": health, "/api/ai/integrations": integrations, "/api/ai/models": [], "/api/ai/jobs": [], "/api/data/sources": [] });
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "AI Academy" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Merkezi Akademi" }));
     await waitFor(() => expect(screen.getByText("LightGBM")).toBeInTheDocument());
     expect(screen.getByText("Kurulu değil")).toBeInTheDocument();
     expect(screen.getByText(/0 tanesi kullanıma hazır/)).toBeInTheDocument();
@@ -95,12 +95,12 @@ describe("App", () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 401 }));
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
-    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Sistem Sağlığı" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Erişim anahtarı"), { target: { value: TEST_TOKEN } });
     fireEvent.click(screen.getByRole("button", { name: "Giriş yap" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Erişim anahtarı geçersiz.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Sistem Sağlığı" })).not.toBeInTheDocument();
   });
 
   it("sends authorization, does not persist the token and logs out", async () => {
@@ -113,13 +113,13 @@ describe("App", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "Sistem" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Sistem Sağlığı" }));
     await screen.findByText(/FOUNDATION V2.0.001/);
     expect(JSON.stringify(localStorage)).not.toContain(TEST_TOKEN);
     expect(JSON.stringify(sessionStorage)).not.toContain(TEST_TOKEN);
     fireEvent.click(screen.getByRole("button", { name: "Çıkış yap" }));
     expect(screen.getByRole("button", { name: "Giriş yap" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Sistem Sağlığı" })).not.toBeInTheDocument();
   });
 
   it("opens data center and displays measured candle quality", async () => {
@@ -146,7 +146,7 @@ describe("App", () => {
     }));
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "Veri Merkezi" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Veri Kaynakları" }));
     await screen.findByRole("option", { name: "updates_nasdaq" });
     fireEvent.change(screen.getByLabelText("Enstrüman kimliği"), { target: { value: "XNAS:ABC" } });
     fireEvent.click(screen.getByRole("button", { name: "Veriyi kontrol et" }));
@@ -189,7 +189,7 @@ describe("App", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "Hisse Araştırma" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Hisse Tarayıcı" }));
     await screen.findByRole("option", { name: "csv_bist — ready" });
     fireEvent.change(screen.getByLabelText("Enstrüman kimliği"), { target: { value: "ABC" } });
     fireEvent.change(screen.getByLabelText("Araştırma sermayesi (TRY)"), { target: { value: "10000" } });
@@ -233,7 +233,7 @@ describe("App", () => {
     }));
     render(<App />);
     await login();
-    fireEvent.click(screen.getByRole("tab", { name: "AI Academy" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Merkezi Akademi" }));
     fireEvent.change(await screen.findByLabelText("Model adı"), { target: { value: "BIST Research" } });
     fireEvent.click(screen.getByRole("button", { name: "Model sürümü oluştur" }));
     await screen.findByRole("option", { name: "BIST Research v1 · bist · lightgbm" });
@@ -289,26 +289,97 @@ describe("App", () => {
     mockFetch({ "/api/dashboard": overview, "/api/paper/accounts": [] });
     render(<App />);
     await login();
-    expect(await screen.findByText("Genel görünüm")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Ana Sayfa" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Portföy merkezi")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Henüz iç Paper hesabı yok.")).toBeInTheDocument();
     expect(screen.getByText("Haber kaynağı henüz bağlı değil.")).toBeInTheDocument();
-    expect(screen.getByText("Engelli · EQUITY_SMA20_50")).toBeInTheDocument();
+    expect(screen.getAllByText("Strateji: EQUITY_SMA20_50").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Engelli").length).toBeGreaterThan(0);
     expect(screen.getByText("İşlem yok: Lisanslı fiyat akışı dosyası yok; Operatör etkinleştirmesi bekleniyor")).toBeInTheDocument();
     expect(screen.getByText("Otomatik Paper hesabı bağlı değil")).toBeInTheDocument();
-    expect(screen.getAllByText("AI: MODEL_NOT_CONNECTED")).toHaveLength(2);
+    expect(screen.getAllByText("AI: Model bağlı değil")).toHaveLength(2);
     // A worker that holds is never shown as running; unknown daily P/L stays unknown.
-    expect(screen.getByText("Bekle (sinyal yok) · EQUITY_SMA20_50")).toBeInTheDocument();
+    expect(screen.getAllByText("Bekle (sinyal yok)").length).toBeGreaterThan(0);
     expect(screen.queryByText(/Otomatik Paper çalışıyor/)).not.toBeInTheDocument();
     expect(screen.getByText("İşlem yok: Sinyal zaten işlendi")).toBeInTheDocument();
     expect(screen.getByText("1 açık · 3 kapanan işlem · Academy 3")).toBeInTheDocument();
     expect(screen.getByText("bilinmiyor")).toBeInTheDocument();
     expect(screen.getByText(/Günlük özsermaye değişimi: bilinmiyor/)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Hisse Araştırma" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Hisse Tarayıcı" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Menüyü aç veya kapat" }));
     expect(screen.getByRole("button", { name: "Menüyü aç veya kapat" })).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByRole("button", { name: "Hesaplar" }));
     expect(await screen.findByText("Henüz paper hesap yok.")).toBeInTheDocument();
   });
 
+
+  it("shows a BLOCKED market screen without inventing prices and keeps real orders off", async () => {
+    mockFetch({
+      "/api/auto-paper/nasdaq": {
+        status: { market_id: "nasdaq", strategy: "EQUITY_SMA20_50_BASELINE_V1", enabled: false, thread_alive: false, account_id: null, state: "BLOCKED", reason: null, last_price_at: null, last_signal: null, last_signal_at: null, ai_model: null, real_orders_allowed: false },
+        blocker: "operator_quote_feed_missing", trades: [], academy: {},
+      },
+      "/api/paper/accounts": [],
+      "/api/risk": { kill_switch_active: false, kill_switch_scope: "alodbe_internal_paper_only", external_markets: [], external_risk_linked: false, limits: {} },
+      "/api/data/sources": [],
+      "/api/academy/replays?market_id=nasdaq": [],
+      "/api/dashboard": undefined,
+    });
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "NASDAQ" }));
+    expect(await screen.findByText("Lisanslı fiyat akışı dosyası yok")).toBeInTheDocument();
+    expect(screen.getByText("Engelli")).toBeInTheDocument();
+    expect(screen.getByText("Kapalı")).toBeInTheDocument();
+    expect(screen.getByText("Henüz otomatik paper işlemi yok.")).toBeInTheDocument();
+    expect(screen.getByText("Bu piyasa için replay çalıştırılmadı.")).toBeInTheDocument();
+  });
+
+  it("runs an equity replay that is labelled as research, not live performance", async () => {
+    const run = {
+      id: 3, market_id: "bist", symbol: "THYAO", adapter_id: "csv_bist", timeframe: "1d", currency: "TRY",
+      mode: "REPLAY", status: "completed", error: null, created_at: "2026-12-15T00:00:00+00:00", counts_as_live_performance: false,
+      report: {
+        metrics: { closed_trades: 4, win_rate: "0.5000", profit_factor: "1.2000", max_drawdown_pct: "3.1000", total_return_pct: "2.0000", sharpe: null, sortino: null, ratio_note: "insufficient_sample" },
+        trades: [{ seq: 1, entry_at: "2026-01-05T00:00:00+00:00", entry_price: "10", quantity: "100", exit_at: null, exit_price: null, exit_reason: null, commission: "1", slippage: "0.5", net_pnl: null, status: "open" }],
+        open_positions: [], final_equity: "10200", net_pnl: "200", input_sha256: "a".repeat(64), first_bar: null, last_bar: null,
+        equity_curve: [["2026-01-01", "10000"], ["2026-01-02", "10200"]],
+        data_quality: { status: "OK", gap_count: 0, corporate_action_count: 0 },
+      },
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/verify") return new Response(null, { status: 204 });
+      if (url === "/api/data/sources") return new Response(JSON.stringify([{ id: "csv_bist", name: "Local", markets: ["bist"], is_free: true, requires_network: false, state: "ready", detail: "" }]), { status: 200 });
+      if (url === "/api/academy/replays" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toMatchObject({ market_id: "bist", adapter_id: "csv_bist", symbol: "THYAO", timeframe: "1d" });
+        return new Response(JSON.stringify(run), { status: 200 });
+      }
+      if (url === "/api/academy/replays") return new Response("[]", { status: 200 });
+      return new Response(JSON.stringify({ detail: "nf" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "Replay ve Backtest" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Piyasa" }), { target: { value: "bist" } });
+    await screen.findByRole("option", { name: "csv_bist" });
+    fireEvent.change(screen.getByLabelText("Sembol"), { target: { value: "thyao" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replay çalıştır" }));
+    expect(await screen.findByText("200 TRY")).toBeInTheDocument();
+    expect(screen.getByText(/örnek yetersiz/)).toBeInTheDocument();
+    expect(screen.getByText(/canlı performans sayılmaz/)).toBeInTheDocument();
+  });
+
+  it("lists AI tools that are not integrated instead of showing them as ready", async () => {
+    mockFetch({
+      "/api/ai/integrations": integrations,
+      "/api/ai/integrations/not-integrated": [{ id: "xgboost", name: "XGBoost", state: "NOT_INTEGRATED", reason: "lock" }],
+      "/api/ai/models": [],
+    });
+    render(<App />);
+    await login();
+    fireEvent.click(screen.getByRole("tab", { name: "AI Modelleri" }));
+    expect(await screen.findByText("XGBoost")).toBeInTheDocument();
+    expect(screen.getByText("entegre değil")).toBeInTheDocument();
+  });
 });

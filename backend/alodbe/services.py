@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import time
-import threading
 from dataclasses import dataclass, field
 
 from alodbe.ai.optimization_service import OptimizationService
 from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
+from alodbe.auto.replay_service import EquityReplayService
 from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor, parse_universe
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
@@ -16,10 +17,10 @@ from alodbe.core.db import Database
 from alodbe.core.isolated import WorkerLimits
 from alodbe.core.procident import InstanceLock
 from alodbe.core.resources import ResearchGate
+from alodbe.data.binance_hybrid_quotes import BinanceHybridQuotes
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
 from alodbe.data.binance_stream import BinanceBookStream
 from alodbe.data.binance_stream_transport import BinanceStreamTransport
-from alodbe.data.binance_hybrid_quotes import BinanceHybridQuotes
 from alodbe.data.candles import BinanceKlines
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
@@ -29,7 +30,11 @@ from alodbe.data.quotes import QuoteRegistry
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.data.solana_observations import SolanaPoolObservations
 from alodbe.data.v131_archive import ARCHIVE_FILENAME, V131ArchiveAdapter
-from alodbe.markets.bealod_scanner import BealodScanner, BealodWatchlistService
+from alodbe.markets.bealod_scanner import (
+    REAL_TRADE_LIMITS,
+    BealodScanner,
+    BealodWatchlistService,
+)
 from alodbe.markets.bealod_shadow import BealodShadow, parse_watches
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
 from alodbe.office.bridge import (
@@ -39,6 +44,8 @@ from alodbe.office.bridge import (
 )
 from alodbe.paper.ledger import PaperLedger
 from alodbe.risk.manager import RiskManager
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -65,8 +72,8 @@ class Services:
     bealod_watchlist: BealodWatchlistService | None = None
     instance_lock: InstanceLock | None = None
     optimizations: OptimizationService | None = None
+    replays: EquityReplayService | None = None
     binance_transport: BinanceStreamTransport | None = None
-    binance_thread: threading.Thread | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
@@ -81,8 +88,8 @@ class Services:
         finally:
             if self.binance_transport is not None:
                 self.binance_transport.stop()
-            if self.binance_thread is not None:
-                self.binance_thread.join(6.0)
+                if not self.binance_transport.join(6.0):
+                    log.warning("binance stream thread did not stop within 6s")
             if self.instance_lock is not None:
                 self.instance_lock.release()
 
@@ -133,6 +140,20 @@ def _held_bealod_mints(db: Database) -> set[str]:
         }
 
 
+def _binance_stream(clock: Clock, symbols) -> BinanceStreamTransport | None:
+    try:
+        from websocket import WebSocketTimeoutException, create_connection
+    except ImportError:  # dependency missing: REST-only, never a silent fake stream
+        log.warning("websocket-client not installed; Binance stream disabled")
+        return None
+    return BinanceStreamTransport(
+        BinanceBookStream(clock),
+        symbols,
+        create_connection,
+        timeout_errors=(WebSocketTimeoutException, TimeoutError),
+    )
+
+
 def _build(settings, clock, integrations, gate, watches, solana, office, instance_lock):
     db = Database(settings.db_path)
     db.initialize()
@@ -175,6 +196,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     training.recover_interrupted()
     promotions = PromotionService(db, models, training, clock)
     optimizations = OptimizationService(db, data_sources, gate, clock)
+    replays = EquityReplayService(db, data_sources, markets, risk, gate, clock)
     binance_quotes = (
         BinancePublicQuotes(clock=clock) if settings.binance_observations_approved else None
     )
@@ -185,20 +207,24 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     bealod_watchlist = None
     if settings.bealod_dynamic_watchlist:
         bealod_watchlist = BealodWatchlistService(
-            BealodScanner(db, clock, bealod_quotes),
+            BealodScanner(
+                db,
+                clock,
+                bealod_quotes,
+                limits=REAL_TRADE_LIMITS,
+                gecko_approved=settings.bealod_gecko_approved,
+            ),
             bealod_shadow,
             watches,
             lambda: _held_bealod_mints(db),
         )
     transport = None
-    thread = None
-    symbols = parse_universe(settings.auto_paper_universe).get('binance_futures', ())
-    if binance_quotes is not None and symbols:
-        from websocket import create_connection
-        book = BinanceBookStream(clock)
-        transport = BinanceStreamTransport(book, symbols, create_connection)
-        binance_quotes = BinanceHybridQuotes(book, binance_quotes)
-        thread = threading.Thread(target=transport.run, name='binance-book-stream', daemon=True)
+    symbols = parse_universe(settings.auto_paper_universe).get("binance_futures", ())
+    # The stream is a separate source: it needs its own approval on top of REST's.
+    if binance_quotes is not None and settings.binance_stream_approved and symbols:
+        transport = _binance_stream(clock, symbols)
+        if transport is not None:
+            binance_quotes = BinanceHybridQuotes(transport.book, binance_quotes)
     auto = build_supervisor(
         db=db,
         ledger=ledger,
@@ -237,6 +263,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         training=training,
         promotions=promotions,
         optimizations=optimizations,
+        replays=replays,
         research_gate=gate,
         office=office,
         auto=auto,
@@ -244,8 +271,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         bealod_watchlist=bealod_watchlist,
         instance_lock=instance_lock,
         binance_transport=transport,
-        binance_thread=thread,
     )
-    if thread is not None:
-        thread.start()
+    if transport is not None:
+        transport.start()
     return services

@@ -77,6 +77,11 @@ def build(output: Path, expected_commit: str) -> Path:
         "scripts/configure_windows.ps1",
         "scripts/verify_windows.ps1",
         "scripts/update_windows.ps1",
+        "scripts/stop_windows.ps1",
+        "scripts/backup_windows.ps1",
+        "scripts/rollback_windows.ps1",
+        "docs/KURULUM_TR.md",
+        "docs/TEST_RAPORU_V2.0.025.md",
         "backend/requirements/windows-py312-full.lock",
         "backend/requirements/windows-py312-build.lock",
         "backend/pyproject.toml",
@@ -86,9 +91,15 @@ def build(output: Path, expected_commit: str) -> Path:
         raise ValueError("package_required_files_missing")
     if len({n.casefold() for n in entries}) != len(entries):
         raise ValueError("case_insensitive_package_collision")
+    version = re.search(rb'__version__ = "([0-9.]+)"', entries["backend/alodbe/__init__.py"])
+    label = re.search(rb'RELEASE_LABEL = "([A-Z0-9.]+)"', entries["backend/alodbe/__init__.py"])
+    if version is None or label is None:
+        raise ValueError("package_version_missing")
     manifest = {
         "schema": "alodbe.windows_release.v1",
         "commit": actual,
+        "version": version.group(1).decode(),
+        "release": label.group(1).decode(),
         "files": {n: hashlib.sha256(v).hexdigest() for n, v in sorted(entries.items())},
         "real_orders_allowed": False,
         "dependencies_bundled": False,

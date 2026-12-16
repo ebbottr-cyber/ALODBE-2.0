@@ -8,7 +8,7 @@ from alodbe.api.deps import get_services
 from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import DataSourceError, Timeframe
 from alodbe.data.quality import assess_candles
-from alodbe.data.quotes import validate_quote
+from alodbe.data.quotes import check_quote_source, validate_quote
 from alodbe.markets.base import OrderValidationError
 from alodbe.services import Services
 
@@ -35,12 +35,28 @@ def sources(services: Svc) -> list[dict]:
     return out
 
 
+def _binance_stream_status(services) -> dict:
+    """Stream health/freshness metrics; NOT_APPROVED unless the operator approved it."""
+    transport = getattr(services, "binance_transport", None)
+    if transport is None:
+        return {"state": "NOT_APPROVED"}
+    book = transport.book.status()
+    hybrid = services.binance_observations
+    return {
+        "state": "CONNECTED" if book["connected"] else "DISCONNECTED",
+        "book": book,
+        "transport": transport.status(),
+        "quotes": hybrid.status() if hasattr(hybrid, "status") else None,
+    }
+
+
 @router.get("/observations")
 def observation_sources(services: Svc) -> dict:
     return {
         "binance_futures": {
             "configured": services.binance_observations is not None,
             "execution_enabled": False,
+            "stream": _binance_stream_status(services),
         },
         "bealod_solana": {
             "configured": services.solana_observations is not None,
@@ -58,8 +74,7 @@ def observe_binance(symbol: str, side: Literal["buy", "sell"], services: Svc) ->
         engine = services.markets.get("binance_futures")
         symbol = engine.normalize_symbol(symbol)
         quote = provider.quote(symbol, side)
-        if quote.source_id != provider.source_id:
-            raise DataSourceError("quote_source_mismatch")
+        check_quote_source(provider, quote)
         validate_quote(quote, engine.id, symbol, side, Decimal(0), services.clock.now())
     except OrderValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -155,6 +170,49 @@ def data_quality(
     }
 
 
+@router.get("/chart")
+def chart_bars(
+    services: Svc,
+    market_id: str,
+    adapter_id: str,
+    symbol: Annotated[str, Query(min_length=1, max_length=200)],
+    timeframe: Timeframe = Timeframe.D1,
+    limit: Annotated[int, Query(ge=10, le=500)] = 200,
+) -> dict:
+    """Recent stored bars for the market chart: history only, never a live price."""
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    try:
+        adapter = services.data_sources.get(adapter_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="unknown_adapter") from exc
+    if market_id not in adapter.info.markets or adapter.info.requires_network:
+        raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
+    try:
+        bars = adapter.fetch_candles(symbol, timeframe, limit=limit)
+    except (DataSourceError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="dataset_read_failed") from exc
+    return {
+        "market_id": market_id,
+        "adapter_id": adapter_id,
+        "symbol": symbol,
+        "timeframe": timeframe.value,
+        "bars": [
+            {
+                "t": b.open_time.isoformat(),
+                "o": str(b.open),
+                "h": str(b.high),
+                "l": str(b.low),
+                "c": str(b.close),
+                "v": str(b.volume),
+            }
+            for b in bars[-limit:]
+        ],
+        "price_kind": "HISTORY",
+        "execution_price_source": False,
+    }
+
+
 @router.get("/history")
 def history_catalog(services: Svc) -> dict:
     """Per-market coverage of the read-only V131 snapshot, from the derived catalog."""
@@ -179,6 +237,7 @@ def bealod_candidates(services: Svc) -> dict:
         "last_scan": service.last,
         "watches": [w.key for w in services.bealod_shadow.watches()],
         "candidates": service.scanner.candidates(),
+        "sources": service.scanner.sources(),
         "execution_allowed": False,
     }
 

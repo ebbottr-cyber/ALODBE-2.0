@@ -580,3 +580,27 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   Multi-timeframe and ML-ensemble families not evaluated. Short side not evaluated.
 - Not done: per-market price charts and per-market model/strategy screens; CPU usage.
 
+
+### V2.0.025 — market data recovery, replay research, market screens
+
+- Audit of the 10 V2.0.025 commits. Fixed: websocket-client's `WebSocket` is not a
+  context manager, so the stream never connected (the broad `except` hid it) and
+  each attempt leaked a socket; WS and REST shared one source id and the REST
+  approval silently enabled the stream. Now: separate `binance_usdm_book_ticker_ws`
+  source and `ALODBE_BINANCE_STREAM_APPROVED`, explicit close, `stop()` closes the live
+  socket, recv timeouts keep the session, 418/429 handshake pause (>= 600 s or
+  Retry-After), freshness metrics in `/api/data/observations`.
+- BEALOD: GeckoTerminal needs `ALODBE_BEALOD_GECKO_APPROVED` (separate from DEX
+  Screener), per-source health and 403/418/429 pause, pool dedupe, malformed payloads
+  counted; the round trip is quoted at the real paper trade size (USD 100); every
+  filter threshold unchanged.
+- Equity REPLAY (migration 13: `replay_runs`, `replay_trades`, Academy V2 columns):
+  live-worker risk sizing, next-open fills, stops/take/trailing, daily-loss and
+  drawdown guards, metrics, gap/corporate-action flags, input hash. Never touches the
+  paper ledger; never counted as live performance.
+- Operator config v4 (both new sources off on upgrade); `backup` / `rollback` commands
+  and `stop_windows.ps1`, `backup_windows.ps1`, `rollback_windows.ps1`.
+- Panel: requested menu, per-market screens (history chart with SMA20/50, volume,
+  trade markers; positions; trades; risk; start/stop), Replay ve Backtest, AI Modelleri
+  (XGBoost and FreqAI listed as NOT_INTEGRATED).
+- Open: real-connection checks (NOT_RUN), equity live quote feeds (BLOCKED), VPS run.

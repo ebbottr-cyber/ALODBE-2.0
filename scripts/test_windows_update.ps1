@@ -175,8 +175,9 @@ if ($receipt.commit -cne $Commit -or $receipt.updated_from -cne $OldCommit -or
     throw 'UPDATE_RECEIPT_INVALID'
 }
 $operator = Get-Content -LiteralPath (Join-Path $target 'operator-config.json') -Raw | ConvertFrom-Json
-if ($operator.schema -ne 'alodbe.operator_config.v3' -or -not $operator.binance_observations_approved -or
+if ($operator.schema -ne 'alodbe.operator_config.v4' -or -not $operator.binance_observations_approved -or
     $operator.binance_signal_source -ne 'etre_file' -or $operator.bealod_dynamic_watchlist -or
+    $operator.binance_stream_approved -ne $false -or $operator.bealod_gecko_approved -ne $false -or
     $operator.real_orders_allowed -ne $false) {
     throw 'UPDATE_OPERATOR_CONFIG_INVALID'
 }
@@ -206,7 +207,7 @@ if ($Profile -eq 'full') {
     $env:ALODBE_REQUIRE_SIMULATION = 'vectorbt,nautilus'
     Push-Location (Join-Path $target 'backend')
     try {
-        & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py tests/test_auto_paper_e2e.py tests/test_training_isolation.py tests/test_migrations_legacy.py tests/test_windows_update.py tests/test_history_catalog.py tests/test_candles.py tests/test_binance_trend.py tests/test_bealod_scanner.py tests/test_equity_warmup.py
+        & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py tests/test_auto_paper_e2e.py tests/test_training_isolation.py tests/test_migrations_legacy.py tests/test_windows_update.py tests/test_history_catalog.py tests/test_candles.py tests/test_binance_trend.py tests/test_bealod_scanner.py tests/test_equity_warmup.py tests/test_binance_stream.py tests/test_gecko_discovery.py tests/test_equity_replay.py tests/test_six_market_isolation.py
         Assert-Native 'UPDATED_FULL_PROFILE_TESTS'
         & $py -I -m pip check
         Assert-Native 'UPDATED_DEPENDENCY_CHECK'
@@ -215,5 +216,25 @@ if ($Profile -eq 'full') {
     }
     Write-Host 'UPDATED_FULL_PROFILE_PASS'
 }
+
+# 5) Operator tools of this release: stop (nothing runs), manual backup, then rollback to
+#    the VPS release saved by the update. Nothing is deleted: a pre-rollback safety backup
+#    keeps the migrated database.
+$stopOut = & (Join-Path $target 'scripts\stop_windows.ps1') -InstallRoot $target
+if (($stopOut -join "`n") -notmatch 'ALODBE_NOT_RUNNING') { throw 'STOP_SCRIPT_UNEXPECTED' }
+$backupOut = & (Join-Path $target 'scripts\backup_windows.ps1') -InstallRoot $target
+if (($backupOut -join "`n") -notmatch 'BACKUP_PASS') { throw 'MANUAL_BACKUP_FAILED' }
+$updateBackup = Split-Path -Leaf ((Get-Content -LiteralPath (Join-Path $target 'install-receipt.json') -Raw | ConvertFrom-Json).update_backup)
+$rollbackOut = & (Join-Path $target 'scripts\rollback_windows.ps1') -InstallRoot $target -Backup $updateBackup -RestoreDatabase
+$rollbackOut | Out-Host
+if (($rollbackOut -join "`n") -notmatch 'ROLLBACK_PASS') { throw 'OPERATOR_ROLLBACK_FAILED' }
+$back = Get-Content -LiteralPath (Join-Path $target 'install-receipt.json') -Raw | ConvertFrom-Json
+if ($back.commit -cne $OldCommit) { throw 'OPERATOR_ROLLBACK_WRONG_RELEASE' }
+$safety = @(Get-ChildItem -LiteralPath (Join-Path $target 'backups') -Directory | Where-Object { $_.Name -like '*-pre-rollback-*' })
+if ($safety.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $safety[0].FullName 'alodbe.db'))) { throw 'ROLLBACK_SAFETY_BACKUP_MISSING' }
+$oldVerify = & $py -I -B (Join-Path $target 'scripts\windows_deploy.py') verify
+Assert-Native 'ROLLBACK_VERIFY'
+if (($oldVerify -join "`n") -notmatch 'VERIFY_PASS') { throw 'ROLLBACK_VERIFY_FAILED' }
+Write-Host 'OPERATOR_ROLLBACK_PASS'
 Write-Host 'WINDOWS_UPDATE_PASS'
 exit 0

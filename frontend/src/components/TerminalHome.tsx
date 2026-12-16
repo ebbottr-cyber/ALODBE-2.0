@@ -3,7 +3,9 @@ import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
 
 function money(value: string | number, currency: string) {
-  return `${value} ${currency}`;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || String(value).trim() === "") return "—";
+  return `${new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)} ${currency}`;
 }
 
 export const BLOCKER_LABELS: Record<string, string> = {
@@ -42,7 +44,7 @@ export const AUTO_STATE_LABELS: Record<string, string> = {
 };
 
 const MODEL_LABELS: Record<string, string> = {
-  MODEL_NOT_CONNECTED: "MODEL_NOT_CONNECTED",
+  MODEL_NOT_CONNECTED: "Model bağlı değil",
   MODEL_PROMOTED_INFERENCE_NOT_CONNECTED: "Terfi edilmiş model; çıkarım bağlı değil",
 };
 
@@ -76,7 +78,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
   return (
     <section className="terminal-home">
       <div className="terminal-heading">
-        <div><p className="eyebrow">ALODBE / PAPER TERMINAL</p><h2>Genel görünüm</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
+        <div><p className="eyebrow">ALODBE / AI TRADING INTELLIGENCE</p><h2>Portföy merkezi</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
         <button className="secondary-button" onClick={reload}>Yenile</button>
       </div>
       <div className="market-strip" aria-label="Piyasa durum şeridi">

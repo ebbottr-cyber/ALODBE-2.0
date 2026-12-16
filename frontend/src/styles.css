@@ -123,3 +123,6 @@ code { display: block; background: var(--bg); padding: 6px 8px; border-radius: 6
   .terminal-home .market-tile { padding: 12px; }
   .terminal-heading { flex-wrap: wrap; }
 }
+
+.terminal-market-section { grid-column: 1 / -1; min-width: 0; }
+.terminal-market-section > h3 { margin: 8px 0 12px; font-size: 1.15rem; }

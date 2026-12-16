@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 license = { text = "Proprietary" }
 # Runtime dependencies are intentionally minimal. Heavy ML stacks are optional extras.
 dependencies = [
+    "websocket-client>=1.8,<2",
     "fastapi>=0.115,<1.0",
     "uvicorn>=0.30",
     "pydantic>=2.7,<3.0",

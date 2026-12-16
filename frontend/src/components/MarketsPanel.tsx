@@ -15,7 +15,10 @@ function MarketPortfolio({ marketId }: { marketId: string }) {
   return <section className="market-portfolio"><h3>Paper portföyü</h3><dl>
     <dt>Motor</dt><dd>{AUTO_STATE_LABELS[market.auto_paper] ?? market.auto_paper}</dd>
     <dt>Strateji</dt><dd>{market.strategy}</dd>
-    <dt>AI modeli</dt><dd>{market.ai_model.status === "MODEL_NOT_CONNECTED" ? "Bağlı değil" : "Çıkarım bağlı değil"}</dd>
+    <dt>AI modeli</dt><dd>{market.ai_model.status === "MODEL_NOT_CONNECTED" ? "Bağlı değil" : "Terfi edilmiş model; çıkarım bağlı değil"}</dd>
+    <dt>Model kimliği</dt><dd>{market.promoted_ai_model?.model_id ?? "—"}</dd>
+    <dt>İşlem engelleri</dt><dd>{market.blockers.length ? market.blockers.join(" · ") : market.no_trade_reason ?? "Raporlanan engel yok"}</dd>
+    <dt>Drawdown</dt><dd>{account ? account.drawdown_pct + "%" : "—"}</dd>
     <dt>Portföy değeri</dt><dd>{account ? money(account.equity) : "Hesap bağlı değil"}</dd>
     <dt>Günlük K/Z</dt><dd>{account?.daily_pnl != null ? money(account.daily_pnl) : "Bilinmiyor"}</dd>
     <dt>Toplam K/Z</dt><dd>{account ? money(account.total_pnl) : "—"}</dd>

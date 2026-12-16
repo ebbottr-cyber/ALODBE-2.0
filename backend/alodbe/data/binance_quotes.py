@@ -59,28 +59,37 @@ class BinancePublicQuotes:
         self._clock = clock
         self._lock = threading.Lock()
         self._next_request = float("-inf")
+        self._cache: dict[str, tuple[float, object]] = {}
 
     def quote(self, symbol: str, side: str) -> ExecutionQuote:
         if not _SYMBOL.fullmatch(symbol) or side not in ("buy", "sell"):
             raise DataSourceError("invalid_binance_quote_request")
-        # Fail fast rather than accumulating waiting requests or retrying a rate limit.
+        # Serialize network access; reuse only very recent per-symbol snapshots.
         if not self._lock.acquire(blocking=False):
             raise DataSourceError("binance_quote_busy")
         try:
-            if self._monotonic() < self._next_request:
-                raise DataSourceError("binance_quote_rate_limited")
-            self._next_request = self._monotonic() + 1
-            try:
-                payload = self._fetch(symbol)
-            except HTTPError as exc:
-                if exc.code in (418, 429):
-                    # Remain conservative when the shared VPS IP is rate limited.
-                    raw = exc.headers.get("Retry-After", "") if exc.headers else ""
-                    wait = int(raw) if raw.isdigit() else 0
-                    self._next_request = self._monotonic() + max(600, wait)
-                raise DataSourceError(f"binance_http_{exc.code}") from exc
-            except (OSError, ValueError) as exc:
-                raise DataSourceError("binance_quote_unavailable") from exc
+            now = self._monotonic()
+            cached = self._cache.get(symbol)
+            if cached is not None and 0 <= now - cached[0] <= 1:
+                payload = cached[1]
+            else:
+                if now < self._next_request:
+                    raise DataSourceError("binance_quote_rate_limited")
+                self._next_request = now + 1
+                try:
+                    payload = self._fetch(symbol)
+                except HTTPError as exc:
+                    if exc.code in (418, 429):
+                        raw = exc.headers.get("Retry-After", "") if exc.headers else ""
+                        wait = int(raw) if raw.isdigit() else 0
+                        self._next_request = self._monotonic() + max(600, wait)
+                        self._cache.clear()
+                    raise DataSourceError(f"binance_http_{exc.code}") from exc
+                except (OSError, ValueError) as exc:
+                    raise DataSourceError("binance_quote_unavailable") from exc
+                if len(self._cache) >= 256:
+                    self._cache.clear()
+                self._cache[symbol] = (now, payload)
         finally:
             self._lock.release()
 

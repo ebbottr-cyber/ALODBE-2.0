@@ -402,12 +402,30 @@ def _bealod_samples(services, now: datetime) -> None:
         )
 
 
+def _bealod_risk_fixture(services, provider, clock):
+    from tests.test_bealod_scanner import _mint_account, _pair
+
+    scanner = services.bealod_watchlist.scanner
+    pair = _pair(MINT, now=clock.now())
+    pair["pairAddress"] = PAIR
+    pair["quoteToken"]["address"] = USDC
+    scanner.quotes = provider
+    scanner._rpc = lambda *_args: _mint_account()
+    scanner._get = lambda url: (
+        [{"chainId": "solana", "tokenAddress": MINT}] if "token-profiles" in url else [pair]
+    )
+    scanner._sleep = lambda _: None
+    assert scanner.scan()["by_status"] == {"eligible": 1}
+
+
 def test_bealod_full_auto_paper_cycle(settings):
     clock = FixedClock(datetime(2026, 12, 15, 15, 0, tzinfo=UTC))
     settings = replace(
         settings,
         solana_observations_approved=True,
         bealod_watchlist=(f"{MINT}:{PAIR}:{USDC}",),
+        bealod_dynamic_watchlist=True,
+        bealod_dex_approved=True,
     )
     services = build_services(settings, clock=clock)
     try:
@@ -415,6 +433,7 @@ def test_bealod_full_auto_paper_cycle(settings):
         assert worker.automation.blockers() == ["bealod_size_quote_provider_not_configured"]
         provider = FixtureSized(clock)
         worker.automation.set_provider(provider)
+        _bealod_risk_fixture(services, provider, clock)
         account_id = _activate(services, "bealod_solana", "1000", "30")
         _bealod_samples(services, clock.now())
         assert services.bealod_shadow.status()["watches"][0]["decision"]["state"] == "LONG_BIAS"
@@ -465,6 +484,8 @@ def test_bealod_worker_cannot_open_a_sixth_global_position(settings):
         settings,
         solana_observations_approved=True,
         bealod_watchlist=(f"{MINT}:{PAIR}:{USDC}",),
+        bealod_dynamic_watchlist=True,
+        bealod_dex_approved=True,
     )
     services = build_services(settings, clock=clock)
     try:
@@ -474,7 +495,9 @@ def test_bealod_worker_cannot_open_a_sixth_global_position(settings):
             r = services.ledger._record_order(other["id"], engine, _order(mint, price="1"))
             assert r.status == "filled"
         worker = services.auto.get("bealod_solana")
-        worker.automation.set_provider(FixtureSized(clock))
+        provider = FixtureSized(clock)
+        worker.automation.set_provider(provider)
+        _bealod_risk_fixture(services, provider, clock)
         account_id = _activate(services, "bealod_solana", "1000", "30")
         _bealod_samples(services, clock.now())
         worker.run_cycle()

@@ -45,6 +45,7 @@ class Settings:
     binance_stream_approved: bool = False
     #: Operator approved GeckoTerminal pool discovery (separate from DEX Screener).
     bealod_gecko_approved: bool = False
+    bealod_dex_approved: bool = False
     #: Operator-approved licensed quote feeds per equity market (see data/operator_feed).
     quote_feed_markets: tuple[str, ...] = ()
     delayed_equity_feeds: tuple[str, ...] = ()
@@ -106,6 +107,7 @@ class Settings:
             bealod_dynamic_watchlist=_env_bool("ALODBE_BEALOD_DYNAMIC_WATCHLIST", False),
             binance_stream_approved=_env_bool("ALODBE_BINANCE_STREAM_APPROVED", False),
             bealod_gecko_approved=_env_bool("ALODBE_BEALOD_GECKO_APPROVED", False),
+            bealod_dex_approved=_env_bool("ALODBE_BEALOD_DEX_APPROVED", False),
             auto_paper_universe=tuple(v.strip() for v in universe.split(";") if v.strip()),
             bealod_size_quotes_approved=_env_bool("ALODBE_BEALOD_SIZE_QUOTES_APPROVED", False),
             auto_paper_autostart=_env_bool("ALODBE_AUTO_PAPER_AUTOSTART", True),

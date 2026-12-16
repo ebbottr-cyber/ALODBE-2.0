@@ -35,6 +35,10 @@ class SizedPoolQuote:
         return self.average_price_usd * (1 + direction * LEGACY_SLIPPAGE)
 
 
+def entry_intent_key(mint: str, signal_at: datetime) -> str:
+    return f"buy:{mint}:{signal_at.astimezone(UTC).isoformat()}"
+
+
 @dataclass(frozen=True, slots=True)
 class BealodPaperIntent:
     quote: SizedPoolQuote
@@ -45,7 +49,7 @@ class BealodPaperIntent:
     def key(self) -> str:
         q = self.quote
         if q.side == "buy" and self.signal_at is not None:
-            return f"buy:{q.mint}:{self.signal_at.astimezone(UTC).isoformat()}"
+            return entry_intent_key(q.mint, self.signal_at)
         return f"sell:{q.mint}:{q.source_id}:{q.quote_ref}"
 
     def validate(self, now: datetime) -> tuple[OrderRequest, ExecutionQuote]:

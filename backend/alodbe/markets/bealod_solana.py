@@ -16,7 +16,8 @@ class BealodSolanaEngine(MarketEngine):
         supports_short=False,
         max_leverage=Decimal("1"),
         min_quantity=Decimal("0.000001"),
-        quantity_step=Decimal("0.000001"),
+        # Exact quote quantities can use all SPL decimal places validated by Jupiter.
+        quantity_step=Decimal("0.000000000000000001"),
         allow_fractional=True,
         notes=(
             "Paper only. No wallet, no private key, no on-chain transaction.",

@@ -84,6 +84,7 @@ def _scanner(services, clock, get, *, gecko=True, now=None):
         rpc=lambda method, params: accounts[params[0]],
         sleep=lambda s: None,
         gecko_approved=gecko,
+        dex_approved=True,
         monotonic=lambda: t["now"],
     )
     return scanner, t

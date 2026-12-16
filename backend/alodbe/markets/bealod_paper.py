@@ -8,6 +8,7 @@ does not create wallets, send orders or synthesize market data.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -16,7 +17,8 @@ from alodbe.core.clock import Clock
 from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
 from alodbe.markets.base import MarketEngine, OrderValidationError
-from alodbe.markets.bealod_intents import BealodPaperIntent, SizedPoolQuote
+from alodbe.markets.bealod_intents import BealodPaperIntent, SizedPoolQuote, entry_intent_key
+from alodbe.markets.bealod_scanner import REAL_TRADE_LIMITS
 from alodbe.markets.bealod_shadow import BealodShadow, Watch
 from alodbe.markets.bealod_strategy import (
     LEGACY_BUDGET_USD,
@@ -52,11 +54,13 @@ class BealodPaperCycle:
         account_id: int,
         provider: SizedPoolQuoteProvider | None = None,
         trades_db: Database | None = None,
+        entry_check: Callable[[Watch], None] | None = None,
     ) -> None:
         if engine.id != "bealod_solana" or engine.spec.quote_currency != "USD":
             raise ValueError("bealod_engine_identity_mismatch")
         # With a database, fills also write the auto trade + Academy rows atomically.
         self._trades_db = trades_db
+        self._entry_check = entry_check
         self._ledger = ledger
         self._engine = engine
         self._clock = clock
@@ -110,9 +114,28 @@ class BealodPaperCycle:
                 return {"status": "HOLD", "reason": "NO_FRESH_LONG_SIGNAL"}
             if len(positions) >= MAX_OPEN_POSITIONS:
                 return {"status": "HOLD", "reason": "MAX_OPEN_POSITIONS"}
+            if self._trades_db is not None and decision.signal_at is not None:
+                with self._trades_db.connection() as conn:
+                    seen = conn.execute(
+                        "SELECT 1 FROM bealod_paper_intents WHERE account_id=? AND intent_key=?",
+                        (self._account_id, entry_intent_key(watch.mint, decision.signal_at)),
+                    ).fetchone()
+                if seen is not None:
+                    return {"status": "HOLD", "reason": "SIGNAL_ALREADY_EVALUATED"}
+            if self._entry_check is not None:
+                self._entry_check(watch)
             budget = LEGACY_BUDGET_USD / ((1 + LEGACY_FEE) * (1 + LEGACY_SLIPPAGE))
             q = self._checked_quote(watch, "buy", provider.buy_quote(watch, budget))
             intent = BealodPaperIntent(q, Decimal(0), decision.signal_at, "LONG_BIAS")
+            if self._entry_check is not None:
+                sell = self._checked_quote(watch, "sell", provider.sell_quote(watch, q.quantity))
+                now = self._clock.now()
+                intent.validate(now)
+                BealodPaperIntent(sell, q.quantity, None, "FLAT_BIAS").validate(now)
+                spent = q.paper_price() * (1 + LEGACY_FEE)
+                recovered = sell.paper_price() * (1 - LEGACY_FEE)
+                if 1 - recovered / spent > REAL_TRADE_LIMITS.max_round_trip_loss:
+                    raise DataSourceError("bealod_round_trip_cost_too_high")
         else:
             qty = Decimal(position["quantity"])
             if qty <= 0:

@@ -55,7 +55,7 @@ def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
     _legacy_db(path, upto=5)
     db = Database(path)
     db.initialize()
-    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 15
+    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 16
     with db.connection() as conn:
         assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == "9000"
         pos = conn.execute("SELECT * FROM paper_positions").fetchone()

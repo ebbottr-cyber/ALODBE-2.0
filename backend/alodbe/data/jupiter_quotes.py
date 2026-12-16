@@ -27,6 +27,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -49,6 +51,9 @@ MAX_CONVERSION_IMPACT = Decimal("0.005")
 MAX_SLOT_SKEW = 8
 MAX_RESPONSE_BYTES = 256 * 1024
 SOURCE_ID = "jupiter_direct_route_quote"
+_RPC_LOCK = threading.Lock()
+_RPC_NEXT = float("-inf")
+_RPC_SPACING = 0.25
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -74,11 +79,49 @@ def _get_quote(params: dict) -> object:
 
 
 def _rpc(method: str, params: list) -> object:
+    global _RPC_NEXT
+    with _RPC_LOCK:
+        wait = _RPC_NEXT - time.monotonic()
+        if wait > _RPC_SPACING:
+            raise DataSourceError("solana_rpc_rate_limited")
+        if wait > 0:
+            time.sleep(wait)
+        _RPC_NEXT = time.monotonic() + _RPC_SPACING
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-    payload = _http_json(RPC_URL, body.encode())
+    try:
+        payload = _http_json(RPC_URL, body.encode())
+    except HTTPError as exc:
+        with exc:
+            if exc.code in (403, 418, 429):
+                raw = exc.headers.get("Retry-After", "") if exc.headers else ""
+                with _RPC_LOCK:
+                    _RPC_NEXT = max(_RPC_NEXT, time.monotonic() + _retry_delay(raw))
+            raise DataSourceError(f"solana_rpc_http_{exc.code}") from exc
+    except (OSError, ValueError, HTTPException) as exc:
+        raise DataSourceError("solana_rpc_unavailable") from exc
     if not isinstance(payload, dict) or "error" in payload:
         raise DataSourceError(f"solana_rpc_{method}_error")
     return payload.get("result")
+
+
+def _retry_delay(raw: str) -> float:
+    try:
+        if raw.isascii() and raw.isdigit():
+            return max(600, float(raw))
+        return max(600, (parsedate_to_datetime(raw) - datetime.now(UTC)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return 600
+
+
+def _integer_amount(raw: object) -> int:
+    if type(raw) is not int and not (
+        isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 24
+    ):
+        raise ValueError("invalid_integer_amount")
+    amount = int(raw)
+    if not 0 < amount <= 2**64 - 1:
+        raise ValueError("invalid_integer_amount")
+    return amount
 
 
 class JupiterSizedQuotes:
@@ -113,13 +156,13 @@ class JupiterSizedQuotes:
         try:
             return fn()
         except HTTPError as exc:
-            if exc.code in (418, 429):
+            if exc.code in (403, 418, 429):
                 raw = exc.headers.get("Retry-After", "") if exc.headers else ""
-                wait = int(raw) if raw.isdigit() else 0
+                wait = _retry_delay(raw)
                 with self._lock:
-                    self._next_request = self._monotonic() + max(600, wait)
+                    self._next_request = max(self._next_request, self._monotonic() + wait)
             raise DataSourceError(f"jupiter_http_{exc.code}") from exc
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, HTTPException) as exc:
             raise DataSourceError("jupiter_quote_unavailable") from exc
 
     def _token_decimals(self, mint: str) -> int:
@@ -131,14 +174,16 @@ class JupiterSizedQuotes:
                 decimals = result["value"]["decimals"]  # type: ignore[index]
             except (KeyError, TypeError) as exc:
                 raise DataSourceError("token_decimals_unavailable") from exc
-            if not isinstance(decimals, int) or not 0 <= decimals <= 18:
+            if type(decimals) is not int or not 0 <= decimals <= 18:
                 raise DataSourceError("token_decimals_unavailable")
+            if len(self._decimals) >= 256:
+                self._decimals.pop(next(iter(self._decimals)))
             self._decimals[mint] = decimals
         return self._decimals[mint]
 
     def _slot_time(self, slot: int) -> datetime:
         result = self._call(lambda: self._rpc("getBlockTime", [slot]))
-        if not isinstance(result, int) or isinstance(result, bool) or result <= 0:
+        if type(result) is not int or not 0 < result < 10_000_000_000:
             raise DataSourceError("slot_time_unavailable")
         return datetime.fromtimestamp(result, tz=UTC)
 
@@ -165,19 +210,27 @@ class JupiterSizedQuotes:
             if pool is not None:
                 if not isinstance(route, list) or len(route) != 1:
                     raise DataSourceError("bealod_quote_not_single_pool")
-                if route[0]["swapInfo"]["ammKey"] != pool:
+                leg = route[0]["swapInfo"]
+                if leg["ammKey"] != pool:
                     raise DataSourceError("bealod_quote_pool_mismatch")
+                if (leg["inputMint"], leg["outputMint"]) != (input_mint, output_mint):
+                    raise DataSourceError("bealod_quote_route_mint_mismatch")
             if (payload["inputMint"], payload["outputMint"]) != (input_mint, output_mint):
                 raise DataSourceError("bealod_quote_identity_mismatch")
-            in_amount = int(payload["inAmount"])
-            out_amount = int(payload["outAmount"])
+            in_amount = _integer_amount(payload["inAmount"])
+            out_amount = _integer_amount(payload["outAmount"])
+            if pool is not None and (
+                _integer_amount(leg["inAmount"]),
+                _integer_amount(leg["outAmount"]),
+            ) != (in_amount, out_amount):
+                raise DataSourceError("bealod_quote_route_size_mismatch")
             slot = payload["contextSlot"]
-            impact = abs(Decimal(str(payload.get("priceImpactPct", "0"))))
+            impact = abs(Decimal(str(payload["priceImpactPct"])))
         except DataSourceError:
             raise
         except (AssertionError, KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise DataSourceError("invalid_jupiter_quote_payload") from exc
-        if in_amount != amount or out_amount <= 0 or not isinstance(slot, int):
+        if in_amount != amount or type(slot) is not int or slot <= 0:
             raise DataSourceError("invalid_jupiter_quote_payload")
         if not impact.is_finite():
             raise DataSourceError("invalid_jupiter_quote_payload")

@@ -572,6 +572,12 @@ MIGRATIONS: list[tuple[int, str]] = [
         )
         """,
     ),
+    (
+        16,
+        """
+        ALTER TABLE bealod_candidates ADD COLUMN risk_attempted_at TEXT
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

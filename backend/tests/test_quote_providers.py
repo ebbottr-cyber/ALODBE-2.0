@@ -134,7 +134,7 @@ class _Rpc:
         raise AssertionError(method)
 
 
-def _jup(route_pool=PAIR, impact="0.001", hops=1, out=99_000_000):
+def _jup(route_pool=PAIR, impact="0.001", hops=1, out=99_000_000, route_mint=None):
     def get(params):
         return {
             "inputMint": params["inputMint"],
@@ -143,7 +143,18 @@ def _jup(route_pool=PAIR, impact="0.001", hops=1, out=99_000_000):
             "outAmount": str(out),
             "priceImpactPct": impact,
             "contextSlot": 123456,
-            "routePlan": [{"swapInfo": {"ammKey": route_pool}}] * hops,
+            "routePlan": [
+                {
+                    "swapInfo": {
+                        "ammKey": route_pool,
+                        "inputMint": route_mint or params["inputMint"],
+                        "outputMint": params["outputMint"],
+                        "inAmount": params["amount"],
+                        "outAmount": str(out),
+                    }
+                }
+            ]
+            * hops,
         }
 
     return get
@@ -162,6 +173,7 @@ def test_jupiter_sized_quote_uses_slot_time_and_pool_identity():
     [
         ({"route_pool": WSOL}, USDC, "bealod_quote_pool_mismatch"),
         ({"hops": 2}, USDC, "bealod_quote_not_single_pool"),
+        ({"route_mint": WSOL}, USDC, "bealod_quote_route_mint_mismatch"),
         ({"impact": "0.05"}, USDC, "bealod_price_impact_too_high"),
         ({}, "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", "bealod_unsupported_quote_mint"),
     ],
@@ -196,7 +208,18 @@ def _two_leg(sol_slot=123456, pool_slot=123458, sol_impact="0.001", pool_impact=
             assert params["onlyDirectRoutes"] == "true"
             # 1 token = 1 SOL: 1e9 lamports <-> 1e6 raw token units (6 decimals)
             out = amount // 1000 if pair[0] == WSOL else amount * 1000
-            slot, impact, route = pool_slot, pool_impact, [{"swapInfo": {"ammKey": PAIR}}]
+            slot, impact = pool_slot, pool_impact
+            route = [
+                {
+                    "swapInfo": {
+                        "ammKey": PAIR,
+                        "inputMint": pair[0],
+                        "outputMint": pair[1],
+                        "inAmount": str(amount),
+                        "outAmount": str(out),
+                    }
+                }
+            ]
         return {
             "inputMint": pair[0],
             "outputMint": pair[1],

@@ -11,13 +11,14 @@ from alodbe.auto.signals import EquitySmaSignals
 from alodbe.auto.worker import AutoPaperWorker, QuoteDrivenAutomation
 from alodbe.core.clock import Clock
 from alodbe.core.db import Database
+from alodbe.data.base import DataSourceError
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
 from alodbe.data.candles import BinanceKlines, CandleStore
 from alodbe.data.delayed_equity import DelayedEquityFeed
 from alodbe.data.operator_feed import OperatorQuoteFeed, feed_path
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.markets.bealod_paper import BealodPaperCycle, SizedPoolQuoteProvider
-from alodbe.markets.bealod_shadow import BealodShadow
+from alodbe.markets.bealod_shadow import BealodShadow, Watch
 from alodbe.markets.binance_trend import BinanceTrendSignals
 from alodbe.markets.etre_signals import EtreSignalFile
 from alodbe.markets.registry import MarketRegistry
@@ -67,6 +68,10 @@ class AutoPaperSupervisor:
         return {m: w.status() for m, w in self.workers.items()}
 
 
+def _bealod_entry_blocked(_: Watch) -> None:
+    raise DataSourceError("bealod_entry_risk_evidence_missing")
+
+
 def build_supervisor(
     *,
     db: Database,
@@ -86,6 +91,7 @@ def build_supervisor(
     binance_signal_source: str = "etre_file",
     binance_klines: BinanceKlines | None = None,
     bealod_provider: SizedPoolQuoteProvider | None,
+    bealod_entry_check=_bealod_entry_blocked,
     champion=None,
     instance_id: str | None = None,
 ) -> AutoPaperSupervisor:
@@ -156,6 +162,7 @@ def build_supervisor(
                 account_id,
                 provider,
                 trades_db=db,
+                entry_check=bealod_entry_check,
             ),
         ),
         INTERVALS["bealod_solana"],

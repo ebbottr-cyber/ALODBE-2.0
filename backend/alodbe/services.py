@@ -10,7 +10,12 @@ from alodbe.ai.optimization_service import OptimizationService
 from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
 from alodbe.auto.replay_service import EquityReplayService
-from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor, parse_universe
+from alodbe.auto.supervisor import (
+    AutoPaperSupervisor,
+    _bealod_entry_blocked,
+    build_supervisor,
+    parse_universe,
+)
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
@@ -35,6 +40,8 @@ from alodbe.markets.bealod_scanner import (
     REAL_TRADE_LIMITS,
     BealodScanner,
     BealodWatchlistService,
+    held_watches,
+    merge_watchlist,
 )
 from alodbe.markets.bealod_shadow import BealodShadow, parse_watches
 from alodbe.markets.registry import MARKET_IDS, MarketRegistry
@@ -216,20 +223,25 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     binance_quotes = (
         BinancePublicQuotes(clock=clock) if settings.binance_observations_approved else None
     )
+    held = held_watches(db)
+    watchlist = merge_watchlist(watches, held, _held_bealod_mints(db), ())
     bealod_shadow = BealodShadow(
-        db, clock, solana, watches, settings.bealod_auto_scan, settings.bealod_dynamic_watchlist
+        db, clock, solana, watchlist, settings.bealod_auto_scan, settings.bealod_dynamic_watchlist
     )
     bealod_quotes = JupiterSizedQuotes() if settings.bealod_size_quotes_approved else None
     bealod_watchlist = None
+    bealod_scanner = None
     if settings.bealod_dynamic_watchlist:
+        bealod_scanner = BealodScanner(
+            db,
+            clock,
+            bealod_quotes,
+            limits=REAL_TRADE_LIMITS,
+            gecko_approved=settings.bealod_gecko_approved,
+            dex_approved=settings.bealod_dex_approved,
+        )
         bealod_watchlist = BealodWatchlistService(
-            BealodScanner(
-                db,
-                clock,
-                bealod_quotes,
-                limits=REAL_TRADE_LIMITS,
-                gecko_approved=settings.bealod_gecko_approved,
-            ),
+            bealod_scanner,
             bealod_shadow,
             watches,
             lambda: _held_bealod_mints(db),
@@ -260,6 +272,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         # Public klines use the same operator approval as the public book ticker.
         binance_klines=BinanceKlines() if binance_quotes is not None else None,
         bealod_provider=bealod_quotes,
+        bealod_entry_check=bealod_scanner.check_entry if bealod_scanner else _bealod_entry_blocked,
         champion=promotions.champion,
         instance_id=training.instance_id,
     )

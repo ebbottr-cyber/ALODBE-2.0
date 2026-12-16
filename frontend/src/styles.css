@@ -132,3 +132,12 @@ code { display: block; background: var(--bg); padding: 6px 8px; border-radius: 6
 .market-details > span { display: block; margin-block: 6px; overflow-wrap: anywhere; }
 .market-details summary:focus-visible { outline: 2px solid var(--accent); }
 .market-tile > button { width: 100%; margin-top: 6px; }
+
+@media (max-width: 760px) {
+  .terminal-header { position: sticky; top: 0; z-index: 20; background: #090f1c; padding-top: max(8px, env(safe-area-inset-top)); }
+  .terminal-nav.menu-open { position: sticky; top: 80px; z-index: 19; max-height: 65dvh; overflow-y: auto; box-shadow: 0 12px 32px #0005; }
+  .terminal-nav button { min-height: 48px; white-space: normal; }
+  .terminal-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .terminal-brand { min-width: 0; }
+  .terminal-header .badge { font-size: .65rem; }
+}

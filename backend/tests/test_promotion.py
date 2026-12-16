@@ -30,7 +30,11 @@ class _ScoredIntegration(AIIntegration):
     def train(self, params, dataset):
         test = {"rows": params["rows"], "accuracy": params["acc"], "majority_accuracy": 0.5}
         return TrainingResult(
-            metrics={"baseline_gate": params["gate"], "test": test},
+            metrics={
+                "baseline_gate": params["gate"],
+                "economic_gate": params.get("economic_gate", "PASS"),
+                "test": test,
+            },
             research_artifact={"format": "lightgbm_native_text_v1", "model": "fixture"},
         )
 
@@ -81,6 +85,9 @@ def test_weak_or_failed_models_cannot_be_promoted(svc, client):
     assert _promote(client, weak).status_code == 409
     failed_gate = _trained(svc, "nogate", rows=100, acc=0.75, gate="FAIL")
     assert _promote(client, failed_gate).json()["detail"] == "promotion_gate_failed"
+    economic_fail = _trained(svc, "negative", rows=100, acc=0.75, gate="PASS", economic_gate="FAIL")
+    assert not svc.promotions.gate(economic_fail["id"])["checks"]["economic_gate_pass"]
+    assert _promote(client, economic_fail).status_code == 409
     assert svc.promotions.champion("nasdaq") is None
 
 

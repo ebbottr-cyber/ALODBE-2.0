@@ -85,12 +85,13 @@ def test_invalid_or_insufficient_datasets_rejected():
         make_split(replace(dataset, candles=duplicate))
 
 
-@pytest.mark.parametrize("algorithm", ["lightgbm", "river", "qlib", "pytorch"])
+@pytest.mark.parametrize("algorithm", ["lightgbm", "xgboost", "river", "qlib", "pytorch"])
 def test_real_optional_library_training(services, algorithm):
     module = "torch" if algorithm == "pytorch" else algorithm
     if importlib.util.find_spec(module) is None:
         required = {
             "qlib": "ALODBE_REQUIRE_QLIB_TESTS",
+            "xgboost": "ALODBE_REQUIRE_XGBOOST_TESTS",
             "pytorch": "ALODBE_REQUIRE_TORCH_TESTS",
         }.get(algorithm, "ALODBE_REQUIRE_ML_TESTS")
         if os.environ.get(required) == "1":
@@ -140,7 +141,29 @@ def test_real_optional_library_training(services, algorithm):
 
         booster = lgb.Booster(model_str=artifact["model"])
         matrix = np.asarray([[s.x[f] for f in artifact["features"]] for s in split.test])
-        probabilities = booster.predict(matrix, num_threads=1).tolist()
+        from alodbe.ai.integrations.supervised_adapters import calibrated
+
+        probabilities = calibrated(
+            booster.predict(matrix, raw_score=True, num_threads=1), artifact["calibration"]
+        )
+    elif algorithm == "xgboost":
+        import numpy as np
+        import xgboost as xgb
+
+        from alodbe.ai.integrations.supervised_adapters import calibrated
+
+        assert meta["format"] == "xgboost_native_json_v1"
+        booster = xgb.Booster(params={"nthread": 1, "device": "cpu"})
+        booster.load_model(bytearray(artifact["model"], "utf-8"))
+        matrix = xgb.DMatrix(
+            np.asarray([[s.x[f] for f in artifact["features"]] for s in split.test]),
+            feature_names=artifact["features"],
+            nthread=1,
+        )
+        probabilities = calibrated(
+            booster.predict(matrix, output_margin=True), artifact["calibration"]
+        )
+        assert set(metrics["feature_importance"]) == set(artifact["features"])
     elif algorithm == "pytorch":
         import torch
         from torch import nn
@@ -201,12 +224,21 @@ def test_real_optional_library_training(services, algorithm):
     assert sum((p - s.y) ** 2 for p, s in zip(probabilities, split.test, strict=True)) / len(
         split.test
     ) == pytest.approx(metrics["test"]["brier_loss"])
+    review = services.training.review_artifact(job["id"])
+    assert review["status"] == "RESEARCH_ONLY" and not review["execution_authorized"]
+    assert review["artifacts"][0]["test"]["brier_loss"] == pytest.approx(
+        metrics["test"]["brier_loss"]
+    )
+    assert metrics["economic_gate"] in ("PASS", "FAIL")
     with services.db.transaction() as conn:
         conn.execute("UPDATE ai_research_artifacts SET payload=? WHERE job_id=?", ("{}", job["id"]))
     assert not services.training.artifact_metadata(job["id"])["integrity_verified"]
+    with pytest.raises(ValueError, match="research_artifact_integrity_failed"):
+        services.training.review_artifact(job["id"])
     if algorithm == "river":
         assert metrics["online_updates"] == metrics["train_rows"]
         assert metrics["live_online_updates_enabled"] is False
+        assert metrics["prequential_test"]["applied_delayed_labels"] == metrics["test"]["rows"] - 1
     with services.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0
 
@@ -322,3 +354,38 @@ def test_real_rl_training_and_saved_policy(services):
     finally:
         env.close()
         torch.set_num_threads(threads)
+
+
+def test_calibrated_tree_ensemble_uses_exact_frozen_dataset(services):
+    if not all(importlib.util.find_spec(name) for name in ("xgboost", "lightgbm")):
+        pytest.skip("optional tree libraries not installed")
+    dataset = fixture_dataset()
+    root = services.settings.data_dir / "csv" / "nasdaq"
+    root.mkdir(parents=True)
+    source = root / "ABC_1d.csv"
+    header = "open_time,open,high,low,close,volume\n"
+    lines = [
+        f"{bar.open_time.isoformat()},{bar.open},{bar.high},{bar.low},{bar.close},{bar.volume}"
+        for bar in dataset.candles
+    ]
+    source.write_text(header + "\n".join(lines), encoding="utf-8")
+    jobs = [
+        services.training.submit(
+            services.models.register(name, name, "nasdaq", {})["id"],
+            {"adapter_id": "csv_nasdaq", "symbol": "ABC", "timeframe": "1d"},
+            run_inline=True,
+        )
+        for name in ("xgboost", "lightgbm")
+    ]
+    assert all(job["status"] == "succeeded" for job in jobs)
+    job_id, other_id = (job["id"] for job in jobs)
+    review = services.training.review_artifact(job_id, other_id)
+    assert len(review["artifacts"]) == 2
+    assert review["ensemble"]["method"] == "equal_weight_calibrated_probabilities"
+    assert review["ensemble"]["economic_test"]["model"]["net_return"] <= 0
+    source.write_text(
+        header + "\n".join([*lines[:-1], lines[-1].rsplit(",", 1)[0] + ",5000"]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="research_inference_dataset_changed"):
+        services.training.review_artifact(job_id, other_id)

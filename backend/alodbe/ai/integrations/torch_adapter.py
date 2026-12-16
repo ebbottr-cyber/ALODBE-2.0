@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from statistics import fmean, pstdev
 from typing import Any
 
 from alodbe.ai.contracts import TrainingDataset, TrainingResult
+from alodbe.ai.integrations.supervised_adapters import calibration_partition
 from alodbe.ai.supervised import FEATURES, evaluate, make_split
 
 HIDDEN = 16
 EPOCHS = 32
+PATIENCE = 5
 SEED = 42
 CLIP = 10.0
 
@@ -31,7 +34,8 @@ def train_pytorch(params: dict[str, Any], dataset: TrainingDataset) -> TrainingR
     import torch
     from torch import nn
 
-    means, scales = fit_scaler(split.train)
+    fitting, stopping = calibration_partition(split.train)
+    means, scales = fit_scaler(fitting)
 
     def matrix(rows):
         return torch.tensor(
@@ -46,17 +50,30 @@ def train_pytorch(params: dict[str, Any], dataset: TrainingDataset) -> TrainingR
             model = nn.Sequential(nn.Linear(len(FEATURES), HIDDEN), nn.ReLU(), nn.Linear(HIDDEN, 1))
             optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
             loss_fn = nn.BCEWithLogitsLoss()
-            x = matrix(split.train)
-            y = torch.tensor([s.y for s in split.train], dtype=torch.float32)
-            model.train()
-            for _ in range(EPOCHS):
+            x, x_stop = matrix(fitting), matrix(stopping)
+            y = torch.tensor([s.y for s in fitting], dtype=torch.float32)
+            y_stop = torch.tensor([s.y for s in stopping], dtype=torch.float32)
+            best = None
+            best_epoch, best_loss = 0, float("inf")
+            for epoch in range(1, EPOCHS + 1):
+                model.train()
                 optimizer.zero_grad(set_to_none=True)
                 loss = loss_fn(model(x).squeeze(-1), y)
                 if not torch.isfinite(loss):
                     raise ValueError("nonfinite_torch_loss")
                 loss.backward()
                 optimizer.step()
-
+                model.eval()
+                with torch.no_grad():
+                    held_loss = float(loss_fn(model(x_stop).squeeze(-1), y_stop))
+                if held_loss < best_loss - 1e-6:
+                    best_epoch, best_loss = epoch, held_loss
+                    best = deepcopy(model.state_dict())
+                elif epoch - best_epoch >= PATIENCE:
+                    break
+            if best is None:
+                raise ValueError("nonfinite_torch_checkpoint")
+            model.load_state_dict(best)
             model.eval()
             with torch.no_grad():
                 validation = torch.sigmoid(model(matrix(split.validation))).flatten().tolist()
@@ -65,8 +82,18 @@ def train_pytorch(params: dict[str, Any], dataset: TrainingDataset) -> TrainingR
     finally:
         torch.set_num_threads(threads)
 
-    metrics = evaluate(split, validation, test, "pytorch", str(torch.__version__))
-    metrics.update(device="cpu", epochs=EPOCHS, training_threads=1, hidden_units=HIDDEN)
+    metrics = evaluate(
+        split, validation, test, "pytorch", str(torch.__version__), market_id=dataset.market_id
+    )
+    metrics.update(
+        device="cpu",
+        epochs=epoch,
+        best_epoch=best_epoch,
+        early_stopped=epoch < EPOCHS,
+        checkpoint_validation_loss=best_loss,
+        training_threads=1,
+        hidden_units=HIDDEN,
+    )
     artifact = {
         "format": "pytorch_mlp_snapshot_v1",
         "features": list(FEATURES),

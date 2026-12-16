@@ -118,6 +118,7 @@ class ResearchGate:
     def acquire(self, kind: str) -> str:
         if kind not in (
             "training",
+            "artifact_inference",
             "simulation",
             "data_quality",
             "optimization",

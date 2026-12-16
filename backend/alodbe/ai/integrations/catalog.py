@@ -1,6 +1,6 @@
-"""Descriptors of the seven AI Academy tools.
+"""Descriptors of the AI Academy tools.
 
-Five training and two simulation adapters implement bounded historical research.
+Training and simulation adapters implement bounded historical research.
 No integration is authorized to trade.
 """
 
@@ -15,7 +15,7 @@ from alodbe.ai.contracts import (
 )
 from alodbe.ai.integrations.qlib_adapter import train_qlib
 from alodbe.ai.integrations.rl_adapter import train_rl
-from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river
+from alodbe.ai.integrations.supervised_adapters import train_lightgbm, train_river, train_xgboost
 from alodbe.ai.integrations.torch_adapter import train_pytorch
 from alodbe.ai.simulation import execute_replay
 
@@ -38,6 +38,24 @@ class LightGBMIntegration(AIIntegration):
     def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
         self.ensure_ready(C.TRAIN)
         return train_lightgbm(params, dataset)
+
+
+class XGBoostIntegration(AIIntegration):
+    adapter_implemented = True
+    descriptor = IntegrationDescriptor(
+        id="xgboost",
+        name="XGBoost",
+        role="CPU gradient boosting with calibrated daily research",
+        python_modules=("xgboost",),
+        install_hint="pip install -e .[ai-xgboost]",
+        capabilities=(C.TRAIN,),
+        license="Apache-2.0",
+        notes=("Optional isolated research dependency; no paper execution authority.",),
+    )
+
+    def train(self, params: dict, dataset: TrainingDataset) -> TrainingResult:
+        self.ensure_ready(C.TRAIN)
+        return train_xgboost(params, dataset)
 
 
 class RiverIntegration(AIIntegration):
@@ -150,6 +168,7 @@ class NautilusTraderIntegration(AIIntegration):
 
 ALL_INTEGRATIONS: tuple[type[AIIntegration], ...] = (
     LightGBMIntegration,
+    XGBoostIntegration,
     RiverIntegration,
     QlibIntegration,
     PyTorchIntegration,
@@ -161,13 +180,6 @@ ALL_INTEGRATIONS: tuple[type[AIIntegration], ...] = (
 
 #: Requested tools that are honestly NOT integrated (no adapter, never shown as ready).
 NOT_INTEGRATED: tuple[dict[str, str], ...] = (
-    {
-        "id": "xgboost",
-        "name": "XGBoost",
-        "state": "NOT_INTEGRATED",
-        "reason": "not in the hash-locked Windows dependency set; adding it changes the "
-        "lock, which a safe in-place update refuses (needs a planned dependency release)",
-    },
     {
         "id": "freqai",
         "name": "FreqAI",

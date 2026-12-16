@@ -275,10 +275,10 @@ def test_replay_respects_research_gate(services):
 
 def test_not_integrated_ai_tools_are_listed_honestly(client):
     rows = client.get("/api/ai/integrations/not-integrated").json()
-    assert {r["id"] for r in rows} == {"xgboost", "freqai"}
+    assert {r["id"] for r in rows} == {"freqai"}
     assert all(r["state"] == "NOT_INTEGRATED" for r in rows)
     ids = {i["id"] for i in client.get("/api/ai/integrations").json()}
-    assert not ids & {"xgboost", "freqai"}
+    assert not ids & {"freqai"}
 
 
 def test_chart_endpoint_serves_history_only(services, client):

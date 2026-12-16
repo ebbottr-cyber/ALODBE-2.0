@@ -1,4 +1,4 @@
-import type { BealodCandidates, BinanceQuote, ObservationSources, SolanaPools, TechnicalScan, PaperFillPage } from "./types";
+import type { ArtifactEvaluation, BealodCandidates, BinanceQuote, ObservationSources, SolanaPools, TechnicalScan, PaperFillPage } from "./types";
 import type { AcademyFeedback, ArchiveCoverage, CrossAssetResult, DcfAssumptions, DcfResult, InstrumentPage, InstrumentSelection } from "./types";
 import type { AutoWorkerDetail, ChartData, NotIntegratedTool, PaperPosition, ReplayRun, LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
 
@@ -83,6 +83,9 @@ export const api = {
   dcf: (body: DcfAssumptions) => request<DcfResult>("/api/research/valuation/dcf", {
     method: "POST", body: JSON.stringify(body),
   }),
+  evaluateArtifact: (id: number, compareId?: number) => request<ArtifactEvaluation>(
+    `/api/ai/jobs/${id}/evaluation${compareId ? `?compare_job_id=${compareId}` : ""}`,
+  ),
   researchArtifact: (id: number) => request<ResearchArtifact>(`/api/ai/jobs/${id}/artifact`),
   observationSources: () => request<ObservationSources>("/api/data/observations"),
   binanceQuote: (symbol: string, side: "buy" | "sell") =>

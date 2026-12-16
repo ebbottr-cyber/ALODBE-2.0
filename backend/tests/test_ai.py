@@ -15,10 +15,10 @@ from alodbe.ai.registry import IntegrationRegistry
 from alodbe.core.resources import ResearchBlocked
 from alodbe.services import build_services
 
-EXPECTED = {"lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
+EXPECTED = {"lightgbm", "xgboost", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
 
 
-def test_catalog_contains_seven_and_only_implemented_adapters_can_be_ready(services):
+def test_catalog_contains_only_implemented_adapters_that_can_be_ready(services):
     items = services.integrations.all()
     assert {i.descriptor.id for i in items} == EXPECTED
     with pytest.raises(KeyError):

@@ -128,9 +128,19 @@ def test_paper_flow(client, services, clock):
 
 def test_ai_endpoints(client):
     integrations = client.get("/api/ai/integrations").json()
-    assert len(integrations) == 7
+    assert len(integrations) == 8
+    assert any(item["id"] == "xgboost" and item["adapter_implemented"] for item in integrations)
     ready_ids = {i["id"] for i in integrations if i["status"] == "ready"}
-    assert ready_ids <= {"lightgbm", "river", "qlib", "pytorch", "rl", "vectorbt", "nautilus"}
+    assert ready_ids <= {
+        "lightgbm",
+        "xgboost",
+        "river",
+        "qlib",
+        "pytorch",
+        "rl",
+        "vectorbt",
+        "nautilus",
+    }
     assert all(i["id"] != "freqai" for i in integrations)
     m = client.post("/api/ai/models", json={"name": "x", "integration": "vectorbt"}).json()
     r = client.post(

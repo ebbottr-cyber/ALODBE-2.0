@@ -7,7 +7,7 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import UTC
-from statistics import fmean
+from statistics import fmean, pstdev
 from typing import Any
 
 from alodbe.ai.contracts import TrainingDataset
@@ -17,7 +17,9 @@ FEATURES = ("return_1", "return_5", "sma_ratio_5", "sma_ratio_20", "range_pct", 
 MIN_ROWS = 240
 MAX_BARS = 10_000
 EQUITIES = ("bist", "nasdaq", "nyse", "xetra")
-DAILY_RESEARCH_ALGORITHMS = ("lightgbm", "river", "qlib", "pytorch", "rl")
+DAILY_RESEARCH_ALGORITHMS = ("lightgbm", "xgboost", "river", "qlib", "pytorch", "rl")
+EQUITY_COST_BPS_PER_SIDE = {"bist": 15, "nasdaq": 7, "nyse": 7, "xetra": 10}
+MIN_ECONOMIC_TRADES = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +28,7 @@ class Sample:
     y: int
     feature_time: str
     label_time: str
+    next_session_return: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,12 +100,16 @@ def make_split(dataset: TrainingDataset) -> Split:
         )
         if not all(math.isfinite(v) for v in x.values()):
             raise ValueError("nonfinite_features")
+        next_return = float(bars[i + 1].close / bars[i + 1].open - 1)
+        if not math.isfinite(next_return):
+            raise ValueError("nonfinite_research_return")
         samples.append(
             Sample(
                 x,
                 int(closes[i + 1] > close),
                 stamps[i].isoformat(),
                 stamps[i + 1].isoformat(),
+                next_return,
             )
         )
     a = len(samples) * 60 // 100
@@ -139,7 +146,13 @@ def _score(rows: tuple[Sample, ...], probabilities: list[float], majority: int) 
 
 
 def evaluate(
-    split: Split, validation: list[float], test: list[float], algorithm: str, version: str
+    split: Split,
+    validation: list[float],
+    test: list[float],
+    algorithm: str,
+    version: str,
+    *,
+    market_id: str | None = None,
 ) -> dict[str, Any]:
     majority = int(sum(s.y for s in split.train) > len(split.train) / 2)
     v = _score(split.validation, validation, majority)
@@ -148,7 +161,7 @@ def evaluate(
         score["accuracy"] > score["majority_accuracy"] and score["balanced_accuracy"] > 0.5
         for score in (v, t)
     )
-    return {
+    result = {
         "algorithm": algorithm,
         "library_version": version,
         "dataset_sha256": split.dataset_sha256,
@@ -165,4 +178,75 @@ def evaluate(
         "artifact_persisted": False,
         "execution_authorized": False,
         "research_only": True,
+    }
+
+    if market_id is not None:
+        economic = {
+            "validation": economics(split.validation, validation, market_id),
+            "test": economics(split.test, test, market_id),
+        }
+        result["economic"] = economic
+        result["economic_gate"] = "PASS" if all(p["passed"] for p in economic.values()) else "FAIL"
+    return result
+
+
+def _returns_metrics(returns: list[float], trades: int, active: list[float]) -> dict[str, Any]:
+    equity = peak = 1.0
+    drawdown = 0.0
+    for change in returns:
+        equity *= 1 + change
+        peak = max(peak, equity)
+        drawdown = max(drawdown, 1 - equity / peak)
+    mean = fmean(returns)
+    sd = pstdev(returns)
+    downside = math.sqrt(fmean(min(value, 0) ** 2 for value in returns))
+    wins = sum(value for value in active if value > 0)
+    losses = -sum(value for value in active if value < 0)
+    return {
+        "trades": trades,
+        "net_return": equity - 1,
+        "max_drawdown": drawdown,
+        "sharpe": mean / sd * math.sqrt(252) if sd else None,
+        "sortino": mean / downside * math.sqrt(252) if downside else None,
+        "profit_factor": wins / losses if losses else None,
+        "expectancy": fmean(active) if active else None,
+    }
+
+
+def economics(
+    rows: tuple[Sample, ...],
+    probabilities: list[float],
+    market_id: str,
+) -> dict[str, Any]:
+    cost_bps = EQUITY_COST_BPS_PER_SIDE[market_id]
+
+    def score(selected: list[bool], multiplier: int) -> dict[str, Any]:
+        cost = cost_bps * multiplier / 10_000
+        returns = [
+            (1 + row.next_session_return) * (1 - cost) / (1 + cost) - 1 if take else 0.0
+            for row, take in zip(rows, selected, strict=True)
+        ]
+        return _returns_metrics(
+            returns,
+            sum(selected),
+            [value for value, take in zip(returns, selected, strict=True) if take],
+        )
+
+    selection = [p >= 0.5 for p in probabilities]
+    model = score(selection, 1)
+    baseline = score([True] * len(rows), 1)
+    stressed = score(selection, 2)
+    passed = (
+        model["trades"] >= MIN_ECONOMIC_TRADES
+        and model["net_return"] > max(0, baseline["net_return"])
+        and stressed["net_return"] > 0
+        and model["max_drawdown"] <= min(0.2, baseline["max_drawdown"])
+    )
+    return {
+        "method": "next_session_open_to_close_long_or_cash",
+        "cost_bps_per_side": cost_bps,
+        "model": model,
+        "baseline": baseline,
+        "double_cost": stressed,
+        "passed": passed,
     }

@@ -64,6 +64,7 @@ class PromotionService:
         metrics = (job or {}).get("metrics") or {}
         checks["market_assigned"] = model["market_id"] is not None
         checks["baseline_gate_pass"] = metrics.get("baseline_gate") == "PASS"
+        checks["economic_gate_pass"] = metrics.get("economic_gate") == "PASS"
         try:
             checks["artifact_integrity_verified"] = bool(
                 job and self._training.artifact_metadata(job["id"])["integrity_verified"]
@@ -148,6 +149,8 @@ class PromotionService:
             return "rollback_target_artifact_integrity_failed"
         if row["artifact_sha256"] is not None and meta["sha256"] != row["artifact_sha256"]:
             return "rollback_target_artifact_changed"
+        if not self.gate(row["model_id"])["passed"]:
+            return "rollback_target_evidence_insufficient"
         return None
 
     def rollback(self, market_id: str, confirmation: str, note: str) -> dict[str, Any] | None:

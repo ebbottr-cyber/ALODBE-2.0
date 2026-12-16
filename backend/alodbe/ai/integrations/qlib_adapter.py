@@ -67,7 +67,9 @@ def train_qlib(params: dict[str, Any], dataset: TrainingDataset) -> TrainingResu
         validation = clipped_scores("valid")
         test = clipped_scores("test")
 
-    metrics = evaluate(split, validation, test, "qlib", version("pyqlib"))
+    metrics = evaluate(
+        split, validation, test, "qlib", version("pyqlib"), market_id=dataset.market_id
+    )
     metrics.update(
         estimator="ridge",
         score_semantics="clipped_linear_score_not_calibrated_probability",

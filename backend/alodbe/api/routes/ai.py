@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from alodbe.ai.contracts import IntegrationUnavailableError
 from alodbe.api.deps import get_services
 from alodbe.core.resources import ResearchBlocked
+from alodbe.data.base import DataSourceError
 from alodbe.services import Services
 
 router = APIRouter(prefix="/api/ai", tags=["ai-academy"])
@@ -80,6 +81,18 @@ def artifact_metadata(job_id: int, services: Svc) -> dict:
         return services.training.artifact_metadata(job_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+
+
+@router.get("/jobs/{job_id}/evaluation")
+def evaluate_artifact(job_id: int, services: Svc, compare_job_id: int | None = None) -> dict:
+    try:
+        return services.training.review_artifact(job_id, compare_job_id)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404, detail="research_job_artifact_or_dataset_missing"
+        ) from exc
+    except (ValueError, DataSourceError, IntegrationUnavailableError, ResearchBlocked) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 class PromoteBody(BaseModel):

@@ -15,6 +15,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
+from alodbe.ai.artifact_review import TREE_FORMATS
 from alodbe.ai.contracts import (
     AIIntegration,
     Capability,
@@ -457,6 +458,7 @@ class TrainingService:
             format_id = artifact.get("format")
             if format_id not in (
                 "lightgbm_native_text_v1",
+                "xgboost_native_json_v1",
                 "river_logistic_snapshot_v1",
                 "qlib_ridge_snapshot_v1",
                 "pytorch_mlp_snapshot_v1",
@@ -509,6 +511,93 @@ class TrainingService:
         )
         result["execution_authorized"] = False
         return result
+
+    def _verified_artifact(self, job_id: int) -> dict:
+        with self._db.connection() as conn:
+            row = conn.execute(
+                "SELECT format,sha256,byte_count,payload FROM ai_research_artifacts WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("research_artifact_missing")
+        raw = row["payload"].encode("utf-8")
+        if len(raw) != row["byte_count"] or hashlib.sha256(raw).hexdigest() != row["sha256"]:
+            raise ValueError("research_artifact_integrity_failed")
+        artifact = json.loads(raw)
+        if artifact.get("format") != row["format"]:
+            raise ValueError("research_artifact_format_mismatch")
+        return {"job_id": job_id, "artifact": artifact, "sha256": row["sha256"]}
+
+    def review_artifact(self, job_id: int, compare_job_id: int | None = None) -> dict:
+        jobs = [self.get_job(job_id)]
+        if compare_job_id is not None:
+            if compare_job_id == job_id:
+                raise ValueError("comparison_requires_distinct_jobs")
+            jobs.append(self.get_job(compare_job_id))
+        first = jobs[0]
+        model = self._models.get(first["model_id"])
+        digest = (first.get("metrics") or {}).get("dataset_sha256")
+        for job in jobs:
+            if job["status"] != "succeeded" or not digest:
+                raise ValueError("research_inference_requires_completed_training")
+            if (job["metrics"] or {}).get("dataset_sha256") != digest:
+                raise ValueError("comparison_requires_identical_dataset")
+            integration = self._integrations.get(self._models.get(job["model_id"])["integration"])
+            integration.ensure_ready(Capability.TRAIN)
+        with self._research_gate.reserve("artifact_inference") as token:
+            artifacts = [self._verified_artifact(job["id"]) for job in jobs]
+            if len(artifacts) == 2 and not all(
+                item["artifact"]["format"] in TREE_FORMATS and item["artifact"].get("calibration")
+                for item in artifacts
+            ):
+                raise ValueError("ensemble_requires_two_calibrated_tree_artifacts")
+            spec = first["dataset"]
+            quality = spec["quality"]
+            adapter = self._data.get(spec["adapter_id"])
+            bars = adapter.fetch_candles(
+                spec["symbol"],
+                Timeframe(spec["timeframe"]),
+                datetime.fromisoformat(quality["first_open"]),
+                datetime.fromisoformat(quality["last_open"]),
+                limit=MAX_BARS + 1,
+            )
+            if len(bars) > MAX_BARS:
+                raise ValueError("research_inference_bar_limit")
+            dataset = TrainingDataset(
+                model["market_id"],
+                spec["symbol"],
+                spec["timeframe"],
+                spec["adapter_id"],
+                tuple(bars),
+            )
+            self._research_gate.recheck(token)
+            payload = json.dumps(
+                {
+                    "dataset_sha256": digest,
+                    "dataset": encode_dataset(dataset),
+                    "artifacts": artifacts,
+                },
+                allow_nan=False,
+            ).encode("utf-8")
+            try:
+                output = run_isolated(
+                    [sys.executable, "-I", "-m", "alodbe.ai.training_worker"],
+                    payload,
+                    WorkerLimits(min(self._limits.timeout_seconds, 120), self._limits.max_rss_mib),
+                    host_emergency=self._research_gate.emergency,
+                )
+            except IsolatedWorkerError as exc:
+                if exc.detail and "research_inference_dataset_changed" in exc.detail:
+                    raise ValueError("research_inference_dataset_changed") from None
+                raise IntegrationUnavailableError(exc.reason) from None
+            records = [
+                line[len(MARKER) :]
+                for line in output.stdout.decode("utf-8").splitlines()
+                if line.startswith(MARKER)
+            ]
+            if len(records) != 1:
+                raise IntegrationUnavailableError("research_inference_worker_result_missing")
+            return json.loads(records[0])
 
     def get_job(self, job_id: int) -> dict[str, Any]:
         with self._db.connection() as conn:

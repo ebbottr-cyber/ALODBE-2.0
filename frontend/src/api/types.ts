@@ -240,7 +240,37 @@ export interface PortfolioResearchMetrics {
   cash_reference_return_pct: number;
   long_reference_return_pct: number;
 }
+export interface EconomicResult {
+  trades: number;
+  net_return: number;
+  max_drawdown: number;
+  sharpe: number | null;
+  sortino: number | null;
+  profit_factor: number | null;
+  expectancy: number | null;
+}
+export interface EconomicTest {
+  method: string;
+  cost_bps_per_side: number;
+  model: EconomicResult;
+  baseline: EconomicResult;
+  double_cost: EconomicResult;
+  passed: boolean;
+}
+export interface ArtifactEvaluation {
+  status: "RESEARCH_ONLY";
+  execution_authorized: false;
+  test_rows: number;
+  artifacts: { job_id: number; economic_test?: EconomicTest; policy_test?: PortfolioResearchMetrics }[];
+  ensemble: { economic_test: EconomicTest } | null;
+}
 export interface ResearchMetrics {
+  economic?: { validation: EconomicTest; test: EconomicTest };
+  economic_gate?: "PASS" | "FAIL";
+  feature_importance?: Record<string, number>;
+  calibration?: { rows: number };
+  worker?: { peak_rss_mib: number | null; elapsed_seconds: number };
+  prequential_test?: { applied_delayed_labels: number; drift_events: string[] };
   portfolio_validation?: PortfolioResearchMetrics;
   portfolio_test?: PortfolioResearchMetrics;
   training_steps?: number;

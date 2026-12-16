@@ -87,6 +87,14 @@ def main() -> int:
     from alodbe.ai.registry import IntegrationRegistry
 
     job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    if "artifacts" in job:
+        from alodbe.ai.artifact_review import review_artifacts
+
+        result = review_artifacts(
+            decode_dataset(job["dataset"]), job["dataset_sha256"], job["artifacts"]
+        )
+        sys.stdout.write(MARKER + json.dumps(result, allow_nan=False) + "\n")
+        return 0
     integration = IntegrationRegistry().get(job["integration_id"])
     result = integration.train(job["params"], decode_dataset(job["dataset"]))
     sys.stdout.write(MARKER + encode_result(result) + "\n")

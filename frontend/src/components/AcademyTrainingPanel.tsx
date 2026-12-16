@@ -1,21 +1,55 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import type { AIIntegration, AcademyJob, ResearchArtifact } from "../api/types";
+import type { AIIntegration, AcademyJob, ArtifactEvaluation, EconomicTest, ResearchArtifact } from "../api/types";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
-const TRAINING_ALGORITHMS = ["lightgbm", "river", "qlib", "pytorch", "rl"];
+const TRAINING_ALGORITHMS = ["lightgbm", "xgboost", "river", "qlib", "pytorch", "rl"];
 
 function pct(value: number) {
   return new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(value * 100);
 }
 
-function JobResult({ job }: { job: AcademyJob }) {
+function EconomicSummary({ result }: { result: EconomicTest }) {
+  return <dl>
+    <dt>Maliyet sonrası test getirisi</dt><dd>%{pct(result.model.net_return)}</dd>
+    <dt>Referans getirisi</dt><dd>%{pct(result.baseline.net_return)}</dd>
+    <dt>İki kat maliyetle getiri</dt><dd>%{pct(result.double_cost.net_return)}</dd>
+    <dt>Azami düşüş</dt><dd>%{pct(result.model.max_drawdown)}</dd>
+    <dt>İşlem sayısı</dt><dd>{result.model.trades}</dd>
+    <dt>Sharpe / Sortino</dt><dd>{result.model.sharpe?.toFixed(2) ?? "—"} / {result.model.sortino?.toFixed(2) ?? "—"}</dd>
+    <dt>Kâr faktörü</dt><dd>{result.model.profit_factor?.toFixed(2) ?? "—"}</dd>
+    <dt>İşlem başına beklenen getiri</dt><dd>{result.model.expectancy == null ? "—" : `%${pct(result.model.expectancy)}`}</dd>
+  </dl>;
+}
+
+function JobResult({ job, jobs }: { job: AcademyJob; jobs: AcademyJob[] }) {
   const [artifact, setArtifact] = useState<ResearchArtifact | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const metrics = job.metrics;
+  const [comparison, setComparison] = useState("");
+  const [evaluation, setEvaluation] = useState<ArtifactEvaluation | null>(null);
+  const tree = (item: AcademyJob) => ["lightgbm", "xgboost"].includes(item.metrics?.algorithm ?? "");
+  const choices = tree(job) && metrics?.calibration && metrics.dataset_sha256
+    ? jobs.filter(item => item.id !== job.id && item.metrics?.artifact_persisted &&
+      item.metrics?.dataset_sha256 === metrics.dataset_sha256 && item.metrics?.calibration && tree(item))
+    : [];
+
+  async function runEvaluation() {
+    setBusy(true);
+    setEvaluation(null);
+    setError(null);
+    try {
+      setEvaluation(await api.evaluateArtifact(job.id, Number(comparison) || undefined));
+    } catch {
+      setError("Çıkarım çalıştırılamadı. Veri kaynağı, model kaydı ve sistem kaynaklarını kontrol edin.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
 
   async function verify() {
     setBusy(true);
@@ -48,6 +82,18 @@ function JobResult({ job }: { job: AcademyJob }) {
           <dt>Referans karşılaştırması</dt><dd>{metrics.baseline_gate ?? "—"}</dd>
         </dl>
       )}
+      {metrics?.economic && <>
+        <p>Ekonomik kabul ölçütleri · {metrics.economic_gate === "PASS" ? "Karşılandı" : "Karşılanmadı"}</p>
+        <EconomicSummary result={metrics.economic.test} />
+      </>}
+      {metrics?.calibration && <p>Kalibrasyon örneği · {metrics.calibration.rows}</p>}
+      {metrics?.worker && <p>Eğitim · {metrics.worker.elapsed_seconds.toFixed(1)} sn · {metrics.worker.peak_rss_mib ?? "—"} MiB</p>}
+      {metrics?.prequential_test && <p>Gecikmeli etiket · {metrics.prequential_test.applied_delayed_labels} · Sapma uyarısı · {metrics.prequential_test.drift_events.length}</p>}
+      {metrics?.feature_importance && <details>
+        <summary>Özellik önemi</summary>
+        <ul>{Object.entries(metrics.feature_importance).sort((a, b) => b[1] - a[1])
+          .map(([feature, value]) => <li key={feature}>{feature} · {value.toFixed(3)}</li>)}</ul>
+      </details>}
       {metrics?.portfolio_test && metrics.portfolio_validation && (
         <dl>
           <dt>Eğitim adımı</dt><dd>{metrics.training_steps}</dd>
@@ -65,6 +111,23 @@ function JobResult({ job }: { job: AcademyJob }) {
       {metrics?.artifact_persisted && (
         <>
           <button type="button" disabled={busy} onClick={verify}>Model kaydını doğrula</button>
+          {choices.length > 0 && <label>Karşılaştırılacak model
+            <select value={comparison} onChange={event => setComparison(event.target.value)}>
+              <option value="">Bu modeli değerlendir</option>
+              {choices.map(item => <option key={item.id} value={item.id}>{item.metrics?.algorithm} · Görev {item.id}</option>)}
+            </select>
+          </label>}
+          {metrics.dataset_sha256 && <button type="button" disabled={busy} onClick={() => void runEvaluation()}>
+            Test çıkarımını çalıştır
+          </button>}
+          {evaluation && <div role="status">
+            <p>{evaluation.test_rows} test örneğinde çıkarım tamamlandı.</p>
+            {evaluation.artifacts.map(item => item.economic_test && <section key={item.job_id}>
+              <h4>Görev {item.job_id}</h4>
+              <EconomicSummary result={item.economic_test} />
+            </section>)}
+            {evaluation.ensemble && <section><h4>Birleşik model</h4><EconomicSummary result={evaluation.ensemble.economic_test} /></section>}
+          </div>}
           {artifact && <p>Bütünlük: {artifact.integrity_verified ? "Doğrulandı" : "Geçersiz"} · {artifact.byte_count} bayt</p>}
           {error && <p role="alert" className="error">{error}</p>}
         </>
@@ -180,7 +243,7 @@ export function AcademyTrainingPanel({ integrations }: { integrations: AIIntegra
       {models.data?.map((m) => <p key={m.id}>#{m.id} · {m.name} v{m.version} · {m.integration} · {m.market_id ?? "Piyasa yok"} · {m.status}</p>)}
       <h3>Eğitim geçmişi</h3>
       {jobs.data?.length === 0 && <p>Henüz eğitim görevi yok.</p>}
-      {(jobs.data ?? []).slice(0, 20).map((job) => <JobResult key={job.id} job={job} />)}
+      {(jobs.data ?? []).slice(0, 20).map((job) => <JobResult key={job.id} job={job} jobs={jobs.data ?? []} />)}
       {(jobs.data?.length ?? 0) > 20 && <p className="hint">Son 20 görev gösteriliyor.</p>}
     </section>
   );

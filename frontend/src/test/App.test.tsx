@@ -377,13 +377,13 @@ describe("App", () => {
   it("lists AI tools that are not integrated instead of showing them as ready", async () => {
     mockFetch({
       "/api/ai/integrations": integrations,
-      "/api/ai/integrations/not-integrated": [{ id: "xgboost", name: "XGBoost", state: "NOT_INTEGRATED", reason: "lock" }],
+      "/api/ai/integrations/not-integrated": [{ id: "freqai", name: "FreqAI", state: "NOT_INTEGRATED", reason: "excluded" }],
       "/api/ai/models": [],
     });
     render(<App />);
     await login();
     fireEvent.click(screen.getByRole("tab", { name: "AI Modelleri" }));
-    expect(await screen.findByText("XGBoost")).toBeInTheDocument();
+    expect(await screen.findByText("FreqAI")).toBeInTheDocument();
     expect(screen.getByText("entegre değil")).toBeInTheDocument();
   });
 });

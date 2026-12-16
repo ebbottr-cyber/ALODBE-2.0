@@ -439,12 +439,12 @@ class QuoteDrivenAutomation:
         found = self.blockers()
         return found[0] if found else None
 
-    def _quote(self, symbol: str, side: str, qty: Decimal, now: datetime) -> ExecutionQuote:
+    def _quote(self, symbol: str, side: str, qty: Decimal, clock: Clock) -> ExecutionQuote:
         assert self.provider is not None
         q = self.provider.quote(symbol, side)
         if q.source_id != self.provider.source_id:
             raise DataSourceError("quote_source_mismatch")
-        validate_quote(q, self.market_id, symbol, side, qty, now)
+        validate_quote(q, self.market_id, symbol, side, qty, clock.now())
         return q
 
     @staticmethod
@@ -504,7 +504,7 @@ class QuoteDrivenAutomation:
             qty = Decimal(trade["quantity"])
             close_side = "sell" if trade["direction"] == "long" else "buy"
             try:
-                q = self._quote(symbol, close_side, qty, now)
+                q = self._quote(symbol, close_side, qty, worker.clock)
             except DataSourceError as exc:
                 outcomes.append(SymbolOutcome(symbol, "DATA_STALE", str(exc)))
                 continue
@@ -569,7 +569,7 @@ class QuoteDrivenAutomation:
                 continue
             side = "buy" if sig.direction == "long" else "sell"
             try:
-                probe = self._quote(symbol, side, Decimal(0), now)
+                probe = self._quote(symbol, side, Decimal(0), worker.clock)
             except DataSourceError as exc:
                 outcomes.append(SymbolOutcome(symbol, "DATA_STALE", str(exc)))
                 continue

@@ -309,9 +309,10 @@ def verified_manifest(root: Path, expected: str | None = None) -> dict:
                 or any(c in part for c in '\\:*?"<>|')
                 for part in rel.parts
             )
-            or rel.parts[0] not in (
-                "backend", "frontend", "scripts", "docs", "README.md",
-                "PROJECT_PLAN.md", "AGENTS.md", ".env.example",
+            or (
+                rel.parts[0] not in ("backend", "frontend", "scripts", "docs")
+                and name not in ("README.md", "PROJECT_PLAN.md", "AGENTS.md", ".env.example",
+                                 "FINAL_PROGRESS.md")
             )
             or not re.fullmatch(r"[0-9a-f]{64}", digest)
         ):

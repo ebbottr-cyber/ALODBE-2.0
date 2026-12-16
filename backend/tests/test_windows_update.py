@@ -286,3 +286,11 @@ def test_manual_backup_and_rollback_keep_data_and_need_explicit_db_restore(
     saved = deploy.database_fingerprint(safety / "alodbe.db")
     assert saved["schema_version"] == MIGRATIONS[-1][0]  # migrated DB kept, not deleted
     assert calls[-1] == ("pip", "full")
+
+
+def test_release_manifest_accepts_packaged_handoff(deploy, tmp_path):
+    files = _files(deploy, "candidate", {"FINAL_PROGRESS.md": "Deployment checkpoint"})
+    root = tmp_path / "candidate"
+    _release(deploy, root, NEW, files)
+    manifest = deploy.verified_manifest(root, NEW)
+    assert manifest["files"]["FINAL_PROGRESS.md"] == deploy.sha256(root / "FINAL_PROGRESS.md")

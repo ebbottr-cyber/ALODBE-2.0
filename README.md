@@ -3,9 +3,13 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.025 piyasa verisi kurtarma ve profesyonel terminal adayı (paket sürümü 2.0.25).** Kaynak kodu Paper ve
+> **Durum: V2.0.027 Financial Intelligence Terminal güncelleme adayı (paket sürümü 2.0.27).** Kaynak kodu Paper ve
 > araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
 > otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
+
+V2.0.027 kapsamı ve çalışma kanıtı [yetenek matrisinde](docs/PANEL_CAPABILITY_MATRIX.md)
+ve [panel test raporunda](docs/PANEL_TEST_REPORT.md) yer alır.
+Windows paketi için [güncelleme, yedek ve rollback adımlarına](docs/PANEL_WINDOWS_UPDATE.md) bakın.
 
 - Altı piyasa, merkezi iç risk yönetimi, ayrı para birimli Paper defteri.
 - Her piyasa için operatör onaylı otomatik Paper worker'ı: taze fiyat → strateji →

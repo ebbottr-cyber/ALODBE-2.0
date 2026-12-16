@@ -50,7 +50,11 @@ async function login() {
 }
 
 describe("App", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+    localStorage.clear();
+  });
 
   it("shows paper-only system health from the API", async () => {
     mockFetch({ "/api/health/detailed": health });
@@ -290,7 +294,7 @@ describe("App", () => {
     render(<App />);
     await login();
     expect(await screen.findByText("Portföy merkezi")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Ana Sayfa" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Henüz iç Paper hesabı yok.")).toBeInTheDocument();
     expect(screen.getByText("Haber kaynağı henüz bağlı değil.")).toBeInTheDocument();
     expect(screen.getAllByText("Strateji: EQUITY_SMA20_50").length).toBeGreaterThan(0);
@@ -361,7 +365,7 @@ describe("App", () => {
     render(<App />);
     await login();
     fireEvent.click(screen.getByRole("tab", { name: "Replay ve Backtest" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Piyasa" }), { target: { value: "bist" } });
+    fireEvent.change(await screen.findByRole("combobox", { name: "Piyasa" }), { target: { value: "bist" } });
     await screen.findByRole("option", { name: "csv_bist" });
     fireEvent.change(screen.getByLabelText("Sembol"), { target: { value: "thyao" } });
     fireEvent.click(screen.getByRole("button", { name: "Replay çalıştır" }));

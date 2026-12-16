@@ -43,14 +43,14 @@ function Run({ run }: { run: OptimizationRun }) {
         <p>Seçilen: {run.report.selected_family} {JSON.stringify(run.report.selected_params)}</p>
       )}
       {ft && (
-        <table>
+        <div className="scroll"><table>
           <thead><tr><th>Son test</th><th>İşlem</th><th>Net</th><th>Sharpe</th><th>Maks. DD</th><th>PF</th></tr></thead>
           <tbody>
             <Metrics label="Aday" m={ft.candidate} />
             <Metrics label="Mevcut (baseline)" m={ft.baseline} />
             <Metrics label="2× maliyet" m={ft.cost_stress} />
           </tbody>
-        </table>
+        </table></div>
       )}
       {run.report?.reasons && run.report.reasons.length > 0 && <p className="hint">Red nedenleri: {run.report.reasons.join(", ")}</p>}
     </article>
@@ -123,7 +123,7 @@ export function AcademyLearningPanel() {
       )}
 
       <h3>Strateji optimizasyonu (walk-forward, son test ayrı)</h3>
-      <form onSubmit={start} className="inline-form">
+      <form onSubmit={start} className="form-row">
         <select value={market} onChange={(e) => setMarket(e.target.value)} aria-label="Piyasa">
           {MARKETS.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>

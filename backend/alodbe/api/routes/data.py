@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -6,9 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alodbe.api.deps import get_services
 from alodbe.core.resources import ResearchBlocked
-from alodbe.data.base import DataSourceError, Timeframe
+from alodbe.data.base import Candle, DataSourceError, Timeframe
 from alodbe.data.quality import assess_candles
 from alodbe.data.quotes import check_quote_source, validate_quote
+from alodbe.data.v131_archive import V131_MARKETS
 from alodbe.markets.base import OrderValidationError
 from alodbe.services import Services
 
@@ -170,6 +172,68 @@ def data_quality(
     }
 
 
+@router.get("/instruments")
+def instruments(
+    services: Svc,
+    market_id: str,
+    q: Annotated[str, Query(max_length=200)] = "",
+    after: Annotated[str, Query(max_length=200)] = "",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict:
+    """Paginate the indexed V131 universe without scanning the source archive."""
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    catalog = services.history_catalog
+    venue = V131_MARKETS.get(market_id)
+    rows = catalog.search_series(*venue, q.strip(), after, limit + 1) if catalog and venue else None
+    entries: dict[str, list[str]] = {}
+    for symbol, interval in rows or ():
+        if interval in Timeframe._value2member_map_:
+            entries.setdefault(symbol, []).append(interval)
+        else:
+            entries.setdefault(symbol, [])
+    symbols = list(entries)[:limit]
+    return {
+        "market_id": market_id,
+        "adapter_id": f"v131_{market_id}" if venue else None,
+        "currency": services.markets.get(market_id).spec.quote_currency,
+        "status": "HISTORICAL" if rows is not None else "UNAVAILABLE",
+        "items": [{"symbol": symbol, "timeframes": entries[symbol]} for symbol in symbols],
+        "next_cursor": symbols[-1] if len(entries) > limit else None,
+    }
+
+
+def read_history(
+    services: Services,
+    market_id: str,
+    adapter_id: str,
+    symbol: str,
+    timeframe: Timeframe,
+    limit: int,
+    *,
+    end: datetime | None = None,
+    indexed_only: bool = False,
+) -> list[Candle]:
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    try:
+        adapter = services.data_sources.get(adapter_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="unknown_adapter") from exc
+    if market_id not in adapter.info.markets or adapter.info.requires_network:
+        raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
+    if (
+        indexed_only
+        and adapter_id.startswith("v131_")
+        and (services.history_catalog is None or not services.history_catalog.ready())
+    ):
+        raise HTTPException(status_code=409, detail="history_catalog_unavailable")
+    try:
+        return adapter.fetch_candles(symbol, timeframe, limit=limit, end=end)
+    except (DataSourceError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="dataset_read_failed") from exc
+
+
 @router.get("/chart")
 def chart_bars(
     services: Svc,
@@ -180,18 +244,22 @@ def chart_bars(
     limit: Annotated[int, Query(ge=10, le=500)] = 200,
 ) -> dict:
     """Recent stored bars for the market chart: history only, never a live price."""
-    if market_id not in services.markets:
-        raise HTTPException(status_code=404, detail="unknown_market")
-    try:
-        adapter = services.data_sources.get(adapter_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="unknown_adapter") from exc
-    if market_id not in adapter.info.markets or adapter.info.requires_network:
-        raise HTTPException(status_code=422, detail="market_or_local_adapter_mismatch")
-    try:
-        bars = adapter.fetch_candles(symbol, timeframe, limit=limit)
-    except (DataSourceError, ValueError, OSError) as exc:
-        raise HTTPException(status_code=422, detail="dataset_read_failed") from exc
+    now = services.clock.now()
+    bars = read_history(services, market_id, adapter_id, symbol, timeframe, limit)
+    duration = {
+        Timeframe.M1: 1,
+        Timeframe.M5: 5,
+        Timeframe.M15: 15,
+        Timeframe.H1: 60,
+        Timeframe.H4: 240,
+        Timeframe.D1: 1440,
+    }[timeframe]
+    last_bar = bars[-1].open_time.astimezone(UTC) if bars else None
+    age = (
+        max(0, int((now - last_bar - timedelta(minutes=duration)).total_seconds()))
+        if last_bar
+        else None
+    )
     return {
         "market_id": market_id,
         "adapter_id": adapter_id,
@@ -209,6 +277,11 @@ def chart_bars(
             for b in bars[-limit:]
         ],
         "price_kind": "HISTORY",
+        "data_status": "HISTORICAL" if bars else "UNAVAILABLE",
+        "currency": services.markets.get(market_id).spec.quote_currency,
+        "observed_at": now.isoformat(),
+        "last_bar_at": last_bar.isoformat() if last_bar else None,
+        "bar_age_seconds": age,
         "execution_price_source": False,
     }
 

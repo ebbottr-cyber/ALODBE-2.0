@@ -541,7 +541,49 @@ export interface PaperPosition {
 
 export interface ChartBar { t: string; o: string; h: string; l: string; c: string; v: string }
 
+export interface InstrumentPage {
+  market_id: string;
+  adapter_id: string | null;
+  currency: string;
+  status: "HISTORICAL" | "UNAVAILABLE";
+  items: { symbol: string; timeframes: string[] }[];
+  next_cursor: string | null;
+}
+
+export interface InstrumentSelection {
+  market_id: string;
+  adapter_id: string;
+  symbol: string;
+  timeframe: string;
+}
+
+export interface CrossAssetResult {
+  status: "HISTORICAL" | "UNAVAILABLE";
+  observed_at: string;
+  timeframe: string;
+  method: string;
+  source_a: Omit<InstrumentSelection, "timeframe">;
+  source_b: Omit<InstrumentSelection, "timeframe">;
+  observations: number;
+  lag_observations: number;
+  beta_a_vs_b: string | null;
+  minimum_observations: number;
+  correlation: number | null;
+  reason: string | null;
+}
+
+export interface ArchiveCoverage {
+  catalog: { state: string; bars: number | null; build_seconds: number | null } | null;
+  markets: { market: string; venue: string; instruments: number; bars: number;
+    first_opened: number | null; last_opened: number | null }[] | null;
+}
+
 export interface ChartData {
+  data_status?: "HISTORICAL" | "UNAVAILABLE";
+  currency?: string;
+  observed_at?: string;
+  last_bar_at?: string | null;
+  bar_age_seconds?: number | null;
   market_id: string;
   adapter_id: string;
   symbol: string;
@@ -605,3 +647,66 @@ export interface ReplayRun {
 }
 
 export interface NotIntegratedTool { id: string; name: string; state: "NOT_INTEGRATED"; reason: string }
+
+export interface DcfAssumptions {
+  currency: string;
+  base_free_cash_flow: string;
+  annual_growth: string;
+  discount_rate: string;
+  terminal_growth: string;
+  years: number;
+  reference_enterprise_value: string | null;
+}
+export interface DcfResult {
+  source: "operator_assumptions";
+  enterprise_value: string;
+  currency: string;
+  implied_annual_growth: string | null;
+  reference_enterprise_value: string | null;
+  sensitivity: { discount_rate: string; terminal_growth: string; enterprise_value: string | null }[];
+}
+
+export type ObservationSources = {
+  binance_futures: { configured: boolean; stream: { state: string } };
+  bealod_solana: { configured: boolean };
+};
+export type BinanceQuote = {
+  symbol: string; price: string; currency: string; observed_at: string; source_id: string;
+};
+export type SolanaPools = {
+  mint: string; pools: { pair_address: string; price_usd: string | null; liquidity_usd: string | null;
+    retrieved_at: string; source_id: string }[];
+};
+export type BealodCandidates = { enabled: false; reason: string } | { enabled: true; candidates: {
+  mint: string; pair_address: string; dex_id: string | null; symbol: string | null;
+  liquidity_usd: string | null; volume_h24_usd: string | null; status: string; checked_at: string | null;
+  mint_authority: string | null; freeze_authority: string | null; round_trip_loss: string | null;
+  risky_extensions: string[]; reasons: string[]; unverified: string[];
+}[] };
+
+export interface TechnicalScan extends Omit<InstrumentPage, "items"> {
+  profile: string;
+  timeframe: string;
+  observed_at: string;
+  source_universe_page_size: number;
+  unreadable_series: number;
+  items: { symbol: string; sample_rows: number; last_bar_at: string; reasons: string[];
+    metrics: Record<string, string | null> }[];
+}
+
+export interface PaperFillPage {
+  account_id: number;
+  market_id: string;
+  currency: string;
+  mode: "PAPER_LEDGER";
+  items: { id: number; symbol: string; side: string; quantity: string; price: string;
+    fee: string; realized_pnl: string; price_source: string; filled_at: string }[];
+  next_cursor: { at: string; id: number } | null;
+}
+
+export interface AcademyFeedback {
+  live_paper: { id: number; market_id: string; symbol: string; net_pnl: string | null;
+    strategy_id: string; execution_mode: string; fixture: number }[];
+  replay: { id: number; market_id: string; symbol: string; net_pnl: string | null;
+    strategy_id: string; execution_mode: "REPLAY"; data_source: string }[];
+}

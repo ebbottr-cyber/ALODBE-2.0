@@ -13,7 +13,19 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from alodbe import __version__
-from alodbe.api.routes import ai, auto, dashboard, data, health, markets, office, paper, risk
+from alodbe.api.routes import (
+    ai,
+    auto,
+    dashboard,
+    data,
+    health,
+    markets,
+    office,
+    paper,
+    research,
+    risk,
+    valuation,
+)
 from alodbe.config import Settings, get_settings
 from alodbe.core.auth import install_auth, validate_auth_settings
 from alodbe.core.headers import SecurityHeadersMiddleware
@@ -67,7 +79,19 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     )
     # Outermost: also covers 401 responses from the auth layer.
     app.add_middleware(SecurityHeadersMiddleware)
-    for module in (health, markets, risk, paper, ai, data, office, dashboard, auto):
+    for module in (
+        health,
+        markets,
+        risk,
+        paper,
+        ai,
+        data,
+        office,
+        dashboard,
+        auto,
+        research,
+        valuation,
+    ):
         app.include_router(module.router)
     app.include_router(auto.academy_router)
 

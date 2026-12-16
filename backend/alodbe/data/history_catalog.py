@@ -254,6 +254,21 @@ class V131Catalog:
         )
         return None if rows is None else [r[0] for r in rows]
 
+    def search_series(
+        self, market: str, venue: str, prefix: str, after: str, limit: int
+    ) -> list[tuple[str, str]] | None:
+        """Search derived metadata only, with a cursor over exact instrument IDs."""
+        return self._query(
+            "WITH matched AS (SELECT DISTINCT instrument_id FROM series "
+            "WHERE market=? AND venue=? AND instrument_id>? AND bars>0 "
+            "AND instr(lower(instrument_id), lower(?))=1 "
+            "ORDER BY instrument_id LIMIT ?) "
+            "SELECT s.instrument_id, s.interval FROM matched m JOIN series s "
+            "ON s.market=? AND s.venue=? AND s.instrument_id=m.instrument_id "
+            "WHERE s.bars>0 ORDER BY s.instrument_id, s.interval",
+            (market, venue, after, prefix, limit, market, venue),
+        )
+
     def runs(
         self, market: str, venue: str, instrument_id: str, interval: str
     ) -> list[tuple[int, int, int | None, int | None]] | None:
@@ -267,7 +282,8 @@ class V131Catalog:
 
     def market_summary(self) -> list[dict[str, Any]] | None:
         rows = self._query(
-            "SELECT market, venue, COUNT(*), SUM(bars), MIN(first_opened), MAX(last_opened) "
+            "SELECT market, venue, COUNT(DISTINCT instrument_id), SUM(bars), "
+            "MIN(first_opened), MAX(last_opened) "
             "FROM series GROUP BY market, venue ORDER BY market, venue",
             (),
         )

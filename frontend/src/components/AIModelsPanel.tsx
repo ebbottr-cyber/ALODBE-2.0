@@ -16,7 +16,7 @@ export function AIModelsPanel() {
       <article className="card">
         <h3>Entegrasyonlar</h3>
         {integrations.error && <p className="error">{integrations.error}</p>}
-        <table>
+        <div className="scroll"><table>
           <thead><tr><th>Araç</th><th>Durum</th><th>Adaptör</th><th>Yetenek</th></tr></thead>
           <tbody>
             {(integrations.data ?? []).map((i) => (
@@ -26,19 +26,19 @@ export function AIModelsPanel() {
               <tr key={m.id}><td>{m.name}</td><td><Badge value="not_integrated" /></td><td>entegre değil</td><td className="hint">{m.reason}</td></tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </article>
       <article className="card">
         <h3>Model sürümleri (piyasa başına ayrı)</h3>
         {(models.data ?? []).length === 0 ? <p className="hint">Kayıtlı model yok.</p> : (
-          <table>
+          <div className="scroll"><table>
             <thead><tr><th>Model</th><th>Piyasa</th><th>Araç</th><th>Sürüm</th><th>Durum</th></tr></thead>
             <tbody>
               {(models.data ?? []).map((m) => (
                 <tr key={m.id}><td>{m.name}</td><td>{m.market_id}</td><td>{m.integration}</td><td>v{m.version}</td><td><Badge value={m.status} /></td></tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </article>
     </section>

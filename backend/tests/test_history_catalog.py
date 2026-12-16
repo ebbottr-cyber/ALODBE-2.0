@@ -171,3 +171,61 @@ def test_dashboard_does_not_wait_for_a_slow_office_probe(settings, clock):
     while bridge.status()["reason"] == "NOT_PROBED" and time.monotonic() < deadline:
         time.sleep(0.01)
     assert bridge.status()["state"] == "health_reachable"
+
+
+def test_terminal_uses_catalog_pages_and_preserves_snapshot(archive, tmp_path, services, client):
+    from alodbe.data.registry import DataSourceRegistry
+
+    before = archive.read_bytes()
+    catalog = _catalog(archive, tmp_path)
+    registry = DataSourceRegistry()
+    for market_id in ("bist", "xetra"):
+        registry.register(V131ArchiveAdapter(archive, market_id, catalog))
+    services.data_sources = registry
+    services.history_catalog = catalog
+    query = {"market_id": "bist", "q": "xbist:s", "limit": 2}
+    first = client.get("/api/data/instruments", params=query).json()
+    assert first["currency"] == "TRY"
+    assert first["status"] == "HISTORICAL"
+    assert first["items"] == [
+        {"symbol": "XBIST:S0", "timeframes": ["1d"]},
+        {"symbol": "XBIST:S1", "timeframes": ["1d"]},
+    ]
+    second = client.get(
+        "/api/data/instruments", params={**query, "after": first["next_cursor"]}
+    ).json()
+    assert second["items"][0]["symbol"] == "XBIST:S2"
+    assert client.get("/api/data/instruments", params={**query, "q": "%"}).json()["items"] == []
+    chart_query = {
+        "market_id": "bist",
+        "adapter_id": "v131_bist",
+        "symbol": "XBIST:S0",
+        "limit": 10,
+    }
+    chart = client.get("/api/data/chart", params=chart_query).json()
+    assert len(chart["bars"]) == 10
+    assert chart["currency"] == "TRY" and chart["data_status"] == "HISTORICAL"
+    assert chart["bar_age_seconds"] > 0 and chart["execution_price_source"] is False
+    mismatch = client.get("/api/data/chart", params={**chart_query, "market_id": "xetra"})
+    assert mismatch.status_code == 422
+    radar = client.get(
+        "/api/research/technical-scan", params={"market_id": "bist", "q": "xbist:s0"}
+    ).json()
+    assert len(radar["items"]) == 1 and radar["items"][0]["sample_rows"] == 65
+    assert radar["items"][0]["metrics"]["relative_volume20"] == "1"
+    cross_params = {
+        "market_id": "bist",
+        "adapter_id": "v131_bist",
+        "symbol": "XBIST:S0",
+        "other_market_id": "xetra",
+        "other_adapter_id": "v131_xetra",
+        "other_symbol": "XETR:S0",
+    }
+    same_returns = client.get("/api/research/cross-asset", params=cross_params)
+    assert same_returns.status_code == 200
+    assert same_returns.json()["correlation"] == 1
+    assert Decimal(same_returns.json()["beta_a_vs_b"]) == 1
+    lagged = client.get("/api/research/cross-asset", params={**cross_params, "lag": 1}).json()
+    assert lagged["observations"] == same_returns.json()["observations"] - 1
+    assert lagged["lag_observations"] == 1
+    assert archive.read_bytes() == before

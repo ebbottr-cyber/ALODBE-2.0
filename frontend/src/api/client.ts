@@ -1,3 +1,5 @@
+import type { BealodCandidates, BinanceQuote, ObservationSources, SolanaPools, TechnicalScan, PaperFillPage } from "./types";
+import type { AcademyFeedback, ArchiveCoverage, CrossAssetResult, DcfAssumptions, DcfResult, InstrumentPage, InstrumentSelection } from "./types";
 import type { AutoWorkerDetail, ChartData, NotIntegratedTool, PaperPosition, ReplayRun, LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
 
 export class ApiError extends Error {
@@ -78,8 +80,18 @@ export const api = {
     request<AcademyModel>("/api/ai/models", { method: "POST", body: JSON.stringify({ ...b, params: {} }) }),
   trainModel: (id: number, b: { adapter_id: string; symbol: string; timeframe: "1d" }) =>
     request<AcademyJob>(`/api/ai/models/${id}/train`, { method: "POST", body: JSON.stringify(b) }),
+  dcf: (body: DcfAssumptions) => request<DcfResult>("/api/research/valuation/dcf", {
+    method: "POST", body: JSON.stringify(body),
+  }),
   researchArtifact: (id: number) => request<ResearchArtifact>(`/api/ai/jobs/${id}/artifact`),
+  observationSources: () => request<ObservationSources>("/api/data/observations"),
+  binanceQuote: (symbol: string, side: "buy" | "sell") =>
+    request<BinanceQuote>(`/api/data/observations/binance/${encodeURIComponent(symbol)}?side=${side}`),
+  solanaPools: (mint: string) =>
+    request<SolanaPools>(`/api/data/observations/solana/${encodeURIComponent(mint)}`),
+  bealodCandidates: () => request<BealodCandidates>("/api/data/bealod/candidates"),
   dataSources: () => request<DataSourceStatus[]>("/api/data/sources"),
+  academyFeedback: () => request<AcademyFeedback>("/api/academy/v2?limit=25"),
   learning: () => request<LearningReport>("/api/academy/learning"),
   learningRequests: () => request<LearningRequest[]>("/api/academy/requests"),
   refreshLearningRequests: () =>
@@ -90,10 +102,22 @@ export const api = {
   equityResearch: (market: string, params: Record<string, string>) =>
     request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
   autoWorker: (market: string) => request<AutoWorkerDetail>(`/api/auto-paper/${encodeURIComponent(market)}`),
-  startWorker: (market: string) =>
-    request<unknown>(`/api/auto-paper/${encodeURIComponent(market)}/start`, { method: "POST" }),
-  stopWorker: (market: string, note: string) =>
-    request<unknown>(`/api/auto-paper/${encodeURIComponent(market)}/stop`, { method: "POST", body: JSON.stringify({ note }) }),
+  market: (market: string) => request<Market>(`/api/markets/${encodeURIComponent(market)}`),
+  instruments: (market: string, q: string, after = "", signal?: AbortSignal) =>
+    request<InstrumentPage>(`/api/data/instruments?${new URLSearchParams({ market_id: market, q, after })}`, { signal }),
+  history: () => request<ArchiveCoverage>("/api/data/history"),
+  news: () => request<TerminalOverview["news"]>("/api/research/news"),
+  technicalScan: (params: { market_id: string; q: string; after: string; profile: string }) =>
+    request<TechnicalScan>(`/api/research/technical-scan?${new URLSearchParams(params)}`),
+  crossAsset: (a: InstrumentSelection, b: InstrumentSelection, lag: number) =>
+    request<CrossAssetResult>(`/api/research/cross-asset?${new URLSearchParams({
+      market_id: a.market_id, adapter_id: a.adapter_id, symbol: a.symbol,
+      other_market_id: b.market_id, other_adapter_id: b.adapter_id, other_symbol: b.symbol, lag: String(lag),
+    })}`),
+  fills: (accountId: number, cursor: PaperFillPage["next_cursor"]) => {
+    const query = cursor ? `?${new URLSearchParams({ before_at: cursor.at, before_id: String(cursor.id) })}` : "";
+    return request<PaperFillPage>(`/api/research/paper-fills/${accountId}${query}`);
+  },
   positions: (accountId: number) => request<PaperPosition[]>(`/api/paper/accounts/${accountId}/positions`),
   chart: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
     request<ChartData>(`/api/data/chart?${new URLSearchParams(params)}`),

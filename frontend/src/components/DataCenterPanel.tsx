@@ -9,6 +9,7 @@ const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
 export function DataCenterPanel() {
   const { data: sources, error: sourceError, reload } = useApi(api.dataSources, 60000);
+  const coverage = useApi(api.history);
   const [market, setMarket] = useState("nasdaq");
   const [adapter, setAdapter] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -65,6 +66,20 @@ export function DataCenterPanel() {
           </div>
         )}
       </div>
+      <article className="card">
+        <h3>V131 arşiv kapsamı</h3>
+        {coverage.error && <p role="alert" className="error">{coverage.error}</p>}
+        {coverage.loading && <p role="status">Yükleniyor…</p>}
+        {coverage.data && !coverage.data.markets && <p>UNAVAILABLE · {coverage.data.catalog?.state ?? "Katalog yok"}</p>}
+        {coverage.data?.markets && <div className="scroll"><table>
+          <thead><tr><th>Piyasa</th><th>Venue</th><th>Enstrüman</th><th>Mum</th><th>İlk UTC</th><th>Son UTC</th></tr></thead>
+          <tbody>{coverage.data.markets.map(row => <tr key={`${row.market}/${row.venue}`}>
+            <td>{row.market}</td><td>{row.venue}</td><td>{row.instruments}</td><td>{row.bars}</td>
+            <td>{row.first_opened == null ? "—" : new Date(row.first_opened * 1000).toISOString().slice(0, 10)}</td>
+            <td>{row.last_opened == null ? "—" : new Date(row.last_opened * 1000).toISOString().slice(0, 10)}</td>
+          </tr>)}</tbody>
+        </table></div>}
+      </article>
       <form className="card form" onSubmit={check}>
         <h3>Mum kalitesi</h3>
         <label>Piyasa

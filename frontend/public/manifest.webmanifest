@@ -1,14 +1,16 @@
 {
-  "name": "ALODBE 2.0 Trading Terminal",
+  "name": "ALODBE Financial Intelligence Terminal",
   "short_name": "ALODBE",
   "description": "Çoklu piyasa, AI destekli trading terminali (yalnızca paper trading)",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0b1220",
-  "theme_color": "#0b1220",
+  "background_color": "#080D14",
+  "theme_color": "#080D14",
   "icons": [
-    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }

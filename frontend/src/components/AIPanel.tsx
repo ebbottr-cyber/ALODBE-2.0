@@ -28,6 +28,32 @@ export function AIPanel() {
       </div>
       <AcademyTrainingPanel integrations={data} />
       <AcademyLearningPanel />
+      <ResearchFeedback />
     </section>
   );
+}
+
+
+function ResearchFeedback() {
+  const { data, error, loading } = useApi(api.academyFeedback, 60_000);
+  return <article className="card">
+    <h3>Academy geri bildirim kayıtları</h3>
+    {loading && !data && <p role="status">Yükleniyor…</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {data && <>
+      <p className="hint">Kaynak Academy V2. Her kipte en fazla son 25 kayıt. Para birimleri birleştirilmez.</p>
+      {[
+        { mode: "LIVE_PAPER", rows: data.live_paper.filter(item => item.execution_mode === "LIVE_PAPER" && !item.fixture) },
+        { mode: "REPLAY", rows: data.replay },
+      ].map(group => <details key={group.mode}>
+        <summary>{group.mode} · {group.rows.length} kayıt</summary>
+        {group.rows.length > 0 && <div className="scroll"><table>
+          <thead><tr><th>Kayıt</th><th>Piyasa</th><th>Sembol</th><th>Strateji</th></tr></thead>
+          <tbody>{group.rows.map(row => <tr key={row.id}>
+            <td>{row.id}</td><td>{row.market_id}</td><td>{row.symbol}</td><td>{row.strategy_id}</td>
+          </tr>)}</tbody>
+        </table></div>}
+      </details>)}
+    </>}
+  </article>;
 }

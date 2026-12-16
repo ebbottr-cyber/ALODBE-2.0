@@ -91,7 +91,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: TabId) => void }) {
         ))}
       </section>
       <div className="terminal-heading">
-        <div><p className="eyebrow">ALODBE / AI TRADING INTELLIGENCE</p><h2>Portföy merkezi</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
+        <div><h2>Portföy merkezi</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
         <button className="secondary-button" onClick={reload}>Yenile</button>
       </div>
       <div className="terminal-columns">
@@ -108,18 +108,19 @@ export function TerminalHome({ navigate }: { navigate: (tab: TabId) => void }) {
             ))}
           </div>
           <p className="hint">* Başlangıç sermayesine göre, son dolum fiyatından hesaplanır; canlı piyasa değeri değildir. Günlük özsermaye değişimi: bilinmiyor. Para birimleri birleştirilmez. ETRE dış hesapları dahil değildir.</p>
-          <div className="scroll">
+          {portfolio.accounts.length > 0 && <div className="scroll">
             <table><thead><tr><th>Hesap</th><th>Piyasa</th><th>Değer*</th><th>K/Z*</th></tr></thead><tbody>
               {portfolio.accounts.map((a) => <tr key={a.id}><td>{a.name}</td><td>{a.market_id}</td><td>{money(a.equity, a.currency)}</td><td>{money(a.net_pnl_last_fill, a.currency)}</td></tr>)}
             </tbody></table>
-          </div>
+          </div>}
         </article>
         <article className="card">
           <div className="terminal-card-head"><h3>AI sağlığı</h3><button className="secondary-button" onClick={() => navigate("ai")}>Academy</button></div>
           <strong className="balance-value">{ready} / {academy.integrations.length}</strong><p className="hint">Kurulu ve adaptörü hazır entegrasyon; eğitilmiş model sayısı değil.</p>
-          <div className="ai-status-list">{academy.integrations.map((i) => <div key={i.id}><span>{i.id}</span><Badge value={i.status}/></div>)}</div>
+          <details className="market-details"><summary>Entegrasyonlar</summary>
+            <div className="ai-status-list">{academy.integrations.map((i) => <div key={i.id}><span>{i.id}</span><Badge value={i.status}/></div>)}</div>
+          </details>
           <dl><dt>Bekleyen eğitim</dt><dd>{academy.jobs.queued}</dd><dt>Çalışan eğitim</dt><dd>{academy.jobs.running}</dd><dt>Tamamlanan görev</dt><dd>{academy.jobs.succeeded}</dd><dt>Başarısız görev</dt><dd>{academy.jobs.failed}</dd></dl>
-          <p>Model işlem yetkisi: kapalı.</p>
           {data.research_resources && <dl>
             <dt>Kullanılabilir RAM</dt><dd>{data.research_resources.available_mib ?? "Bilinmiyor"} MiB</dd>
             <dt>Araştırma durumu</dt><dd>{data.research_resources.admission_allowed ? "Hazır" : data.research_resources.reason}</dd>
@@ -183,7 +184,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: TabId) => void }) {
         </article>
         <article className="card">
           <h3>BEALOD · Solana</h3>
-          <dl><dt>Gözlem tarayıcısı</dt><dd>{bealod.worker_running ? "Çalışıyor" : "Kapalı"}</dd><dt>İzlenen coin</dt><dd>{bealod.watches.length}</dd><dt>Pozisyon sınırı</dt><dd>{bealod.max_open_positions}</dd><dt>Otomatik Paper</dt><dd>{AUTO_STATE_LABELS[data.markets.find((x) => x.id === "bealod")?.auto_paper ?? "STOPPED"]}</dd></dl>
+          <dl><dt>Gözlem tarayıcısı</dt><dd>{bealod.worker_running ? "Çalışıyor" : "Kapalı"}</dd><dt>İzlenen coin</dt><dd>{bealod.watches.length}</dd><dt>Pozisyon sınırı</dt><dd>{bealod.max_open_positions}</dd><dt>Otomatik Paper</dt><dd>{AUTO_STATE_LABELS[data.markets.find((x) => x.id === "bealod_solana")?.auto_paper ?? "STOPPED"]}</dd></dl>
           <button className="secondary-button" onClick={() => navigate("bealod_solana")}>Piyasa ayrıntıları</button>
         </article>
         <article className="card">

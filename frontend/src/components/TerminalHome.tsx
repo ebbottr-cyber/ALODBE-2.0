@@ -53,8 +53,10 @@ function when(value: string | null) {
 }
 
 function pnlClass(value: string | null) {
-  if (value === null || value === "0") return "";
-  return value.startsWith("-") ? "negative" : "positive";
+  if (value === null) return "";
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount === 0) return "";
+  return amount < 0 ? "negative" : "positive";
 }
 
 function label(reason: string | null) {
@@ -90,7 +92,7 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
               <div key={total.currency} className="balance-tile">
                 <p className="eyebrow">{total.currency} · SON İŞLEM DEĞERİ</p>
                 <strong className="balance-value">{money(total.equity, total.currency)}</strong>
-                <dl><dt>Nakit</dt><dd>{money(total.cash, total.currency)}</dd><dt>Toplam K/Z*</dt><dd className={total.net_pnl_last_fill.startsWith("-") ? "negative" : total.net_pnl_last_fill === "0" ? "" : "positive"}>{money(total.net_pnl_last_fill, total.currency)}</dd><dt>Açık pozisyon</dt><dd>{total.open_positions}</dd></dl>
+                <dl><dt>Nakit</dt><dd>{money(total.cash, total.currency)}</dd><dt>Toplam K/Z*</dt><dd className={pnlClass(total.net_pnl_last_fill)}>{money(total.net_pnl_last_fill, total.currency)}</dd><dt>Açık pozisyon</dt><dd>{total.open_positions}</dd></dl>
               </div>
             ))}
           </div>

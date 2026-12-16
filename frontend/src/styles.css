@@ -83,3 +83,43 @@ code { display: block; background: var(--bg); padding: 6px 8px; border-radius: 6
   .grid { grid-template-columns: repeat(auto-fill,minmax(min(280px,100%),1fr)); }
   .terminal-card-head { flex-wrap: wrap; }
 }
+
+/* Professional terminal: responsive, bounded cards and accessible contrast. */
+.terminal-shell {
+  --bg: #090f1c; --panel: #131e30; --line: #29364c;
+  --accent: #a5b4fc; --muted: #a5b4c8;
+  max-width: 1800px;
+}
+.terminal-header { padding-block: 8px; }
+.terminal-brand h1 { letter-spacing: .06em; }
+.terminal-nav { background: #101a2b; border-radius: 16px; }
+.terminal-nav button[aria-selected="true"] { background: #202d49; }
+.terminal-home .card { border-radius: 16px; padding: clamp(12px, 2vw, 22px); }
+.terminal-heading h2 { font-size: clamp(1.4rem, 3vw, 2rem); }
+.terminal-home .market-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  overflow: visible;
+}
+.terminal-home .market-tile {
+  min-width: 0; width: 100%; align-content: start;
+  border-radius: 16px; padding: 16px;
+  background: linear-gradient(145deg, #17243a, #101a2b);
+  overflow-wrap: anywhere; line-height: 1.5;
+}
+.terminal-home .market-tile > * { min-width: 0; max-width: 100%; }
+.terminal-home .market-tile strong { font-size: 1rem; }
+.terminal-home .market-tile:hover { border-color: var(--accent); }
+.terminal-home .balance-tile { border-radius: 12px; background: #101a2b; }
+.terminal-home .balance-value { font-size: clamp(1.15rem, 2vw, 1.75rem); }
+.terminal-home .scroll { max-width: 100%; }
+.terminal-home .ai-status-list > div { flex-wrap: wrap; }
+@media (max-width: 1100px) {
+  .terminal-home .market-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .terminal-home .market-strip { grid-template-columns: minmax(0, 1fr); }
+  .terminal-home .market-tile { padding: 12px; }
+  .terminal-heading { flex-wrap: wrap; }
+}

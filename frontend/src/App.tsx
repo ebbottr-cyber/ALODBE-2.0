@@ -50,6 +50,15 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
+
   async function login(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -96,7 +105,7 @@ export default function App() {
     <div className="app terminal-shell">
       <header className="terminal-header">
         <div className="terminal-brand">
-          <button type="button" className="menu-toggle secondary-button" aria-label="Menüyü aç veya kapat" aria-controls="terminal-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
+          <button type="button" className="menu-toggle secondary-button" aria-label="Menüyü aç veya kapat" aria-controls="terminal-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? "✕" : "☰"}</button>
           <h1>ALODBE <span>2.0</span></h1>
         </div>
         <div className="terminal-actions">

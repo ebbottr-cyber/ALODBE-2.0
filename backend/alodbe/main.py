@@ -30,6 +30,7 @@ from alodbe.config import Settings, get_settings
 from alodbe.core.auth import install_auth, validate_auth_settings
 from alodbe.core.headers import SecurityHeadersMiddleware
 from alodbe.core.safety import LiveTradingForbiddenError
+from alodbe.data.official_news import OfficialNews
 from alodbe.services import Services, build_services
 
 log = logging.getLogger("alodbe")
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         openapi_url=None,
     )
     app.state.services = svc
+    app.state.official_news = OfficialNews()
     install_auth(app, settings.access_token, settings.office_read_token)
     app.add_middleware(
         CORSMiddleware,

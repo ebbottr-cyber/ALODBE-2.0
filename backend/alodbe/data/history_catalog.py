@@ -255,18 +255,18 @@ class V131Catalog:
         return None if rows is None else [r[0] for r in rows]
 
     def search_series(
-        self, market: str, venue: str, prefix: str, after: str, limit: int
+        self, market: str, venue: str, prefix: str, after: str, limit: int, *, min_bars: int = 1
     ) -> list[tuple[str, str]] | None:
         """Search derived metadata only, with a cursor over exact instrument IDs."""
         return self._query(
             "WITH matched AS (SELECT DISTINCT instrument_id FROM series "
-            "WHERE market=? AND venue=? AND instrument_id>? AND bars>0 "
+            "WHERE market=? AND venue=? AND instrument_id>? AND bars>=? "
             "AND instr(lower(instrument_id), lower(?))=1 "
             "ORDER BY instrument_id LIMIT ?) "
             "SELECT s.instrument_id, s.interval FROM matched m JOIN series s "
             "ON s.market=? AND s.venue=? AND s.instrument_id=m.instrument_id "
-            "WHERE s.bars>0 ORDER BY s.instrument_id, s.interval",
-            (market, venue, after, prefix, limit, market, venue),
+            "WHERE s.bars>=? ORDER BY s.instrument_id, s.interval",
+            (market, venue, after, min_bars, prefix, limit, market, venue, min_bars),
         )
 
     def runs(

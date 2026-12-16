@@ -579,6 +579,7 @@ export interface ArchiveCoverage {
 }
 
 export interface ChartData {
+  attribution?: string | null;
   data_status?: "HISTORICAL" | "UNAVAILABLE";
   currency?: string;
   observed_at?: string;
@@ -709,4 +710,23 @@ export interface AcademyFeedback {
     strategy_id: string; execution_mode: string; fixture: number }[];
   replay: { id: number; market_id: string; symbol: string; net_pnl: string | null;
     strategy_id: string; execution_mode: "REPLAY"; data_source: string }[];
+}
+
+export type NewsRegion = "tr" | "europe" | "us";
+export interface NewsFeed {
+  observed_at: string;
+  execution_allowed: false;
+  operator_snapshot_status: TerminalOverview["news"]["status"];
+  sources: { id: string; publisher: string; region: NewsRegion; status: "ready" | "stale" | "unavailable"; fetched_at: string | null }[];
+  items: {
+    title: string;
+    url: string;
+    publisher: string;
+    published_at: string | null;
+    published_on: string;
+    region: NewsRegion | null;
+    event_kind: "rates" | "liquidity" | "economic_data" | "announcement";
+    source_state: "ready" | "stale" | "local_snapshot";
+    strategy_impact?: { market_id: string; strategy_id: string; summary: string; evaluated_at: string };
+  }[];
 }

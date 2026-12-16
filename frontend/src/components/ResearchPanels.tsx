@@ -1,25 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/client";
 import type { CrossAssetResult, InstrumentSelection } from "../api/types";
-import { useApi } from "../api/useApi";
 import { InstrumentBrowser } from "./InstrumentBrowser";
-
-export function NewsPanel() {
-  const { data, error, loading } = useApi(api.news, 60_000);
-  return <section className="card">
-    <h2>Haber Merkezi</h2>
-    {loading && !data && <p role="status">Yükleniyor…</p>}
-    {error && <p role="alert" className="error">{error}</p>}
-    {data && !error && <>
-      <p className="hint">{data.source ?? "UNAVAILABLE"} · {data.status} · Kaynak zamanı {data.updated_at ?? "—"}</p>
-      {data.items.length === 0 && <p>Gösterilebilen haber yok.</p>}
-      <ul className="plain">{data.items.map((item) => <li key={item.url}>
-        <a href={item.url} rel="noopener noreferrer" target="_blank">{item.title}</a>
-        <p className="hint">{item.publisher} · Yayın {new Date(item.published_at).toLocaleString("tr-TR")}</p>
-      </li>)}</ul>
-    </>}
-  </section>;
-}
 
 export function CrossAssetPanel() {
   const [lag, setLag] = useState(0);

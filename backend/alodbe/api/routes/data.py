@@ -1,6 +1,7 @@
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import islice
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from alodbe.api.deps import get_services
 from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import Candle, DataSourceError, Timeframe
+from alodbe.data.candles import BinanceKlines, CandleStore, GeckoTerminalOhlcv
+from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.quality import assess_candles
 from alodbe.data.quotes import check_quote_source, validate_quote
 from alodbe.data.v131_archive import V131_MARKETS
@@ -203,6 +206,69 @@ def instruments(
     }
 
 
+STORED_CHART_SOURCES = {
+    BinanceKlines.market_id: BinanceKlines.source_id,
+    GeckoTerminalOhlcv.market_id: GeckoTerminalOhlcv.source_id,
+}
+
+
+@router.get("/chart-series")
+def chart_series(services: Svc, market_id: str) -> dict:
+    """Market-specific discovery from existing metadata, without fetching remote prices."""
+    if market_id not in services.markets:
+        raise HTTPException(status_code=404, detail="unknown_market")
+    known = {adapter.info.id: adapter for adapter in services.data_sources.for_market(market_id)}
+    updates = f"updates_{market_id}"
+    stored = STORED_CHART_SOURCES.get(market_id)
+    rows: list[tuple[str, str, str]] = []
+    with services.db.connection() as conn:
+        conn.execute("PRAGMA query_only=ON")
+        if updates in known:
+            rows.extend(
+                conn.execute(
+                    "SELECT ?, s.instrument_id, s.timeframe FROM equity_history_series s "
+                    "WHERE s.market_id=? AND EXISTS (SELECT 1 FROM equity_history_bars b "
+                    "WHERE b.series_id=s.id LIMIT 1 OFFSET 1) "
+                    "ORDER BY s.instrument_id, s.timeframe LIMIT 20",
+                    (updates, market_id),
+                )
+            )
+        if stored:
+            rows.extend(
+                conn.execute(
+                    "SELECT source_id, symbol, timeframe FROM data_sync_state WHERE source_id=? "
+                    "AND market_id=? AND bars_stored>=2 ORDER BY symbol,timeframe LIMIT 20",
+                    (stored, market_id),
+                )
+            )
+
+    catalog = services.history_catalog
+    venue = V131_MARKETS.get(market_id)
+    adapter_id = f"v131_{market_id}"
+    if catalog and venue and adapter_id in known:
+        indexed = catalog.search_series(*venue, "", "", 20, min_bars=2) or []
+        rows.extend((adapter_id, symbol, interval) for symbol, interval in indexed)
+    csv = known.get(f"csv_{market_id}")
+    if isinstance(csv, CsvFileAdapter):
+        for path in islice(csv.root.glob("*_*.csv"), 100):
+            symbol, interval = path.stem.rsplit("_", 1)
+            if path.is_file():
+                rows.append((csv.info.id, symbol, interval))
+    ranking = {updates: 0, stored: 1, adapter_id: 2}
+    choices = sorted(
+        set(tuple(row) for row in rows),
+        key=lambda row: (ranking.get(row[0], 3), row[2] != "1d", row[1], row[2]),
+    )
+    return {
+        "market_id": market_id,
+        "items": [
+            {"market_id": market_id, "adapter_id": source, "symbol": symbol, "timeframe": tf}
+            for source, symbol, tf in choices
+            if symbol and tf in Timeframe._value2member_map_
+        ][:80],
+    }
+
+
 def read_history(
     services: Services,
     market_id: str,
@@ -245,7 +311,29 @@ def chart_bars(
 ) -> dict:
     """Recent stored bars for the market chart: history only, never a live price."""
     now = services.clock.now()
-    bars = read_history(services, market_id, adapter_id, symbol, timeframe, limit)
+    attribution = None
+    if adapter_id == STORED_CHART_SOURCES.get(market_id):
+        cached = CandleStore(services.db).bars(
+            adapter_id, market_id, symbol, timeframe.value, limit
+        )
+        bars = [
+            Candle(
+                symbol,
+                timeframe,
+                datetime.fromtimestamp(bar.open_time, UTC),
+                bar.open,
+                bar.high,
+                bar.low,
+                bar.close,
+                bar.volume,
+            )
+            for bar in cached
+            if bar.close_time <= int(now.timestamp())
+        ]
+        if adapter_id == GeckoTerminalOhlcv.source_id:
+            attribution = GeckoTerminalOhlcv.attribution
+    else:
+        bars = read_history(services, market_id, adapter_id, symbol, timeframe, limit)
     duration = {
         Timeframe.M1: 1,
         Timeframe.M5: 5,
@@ -277,6 +365,7 @@ def chart_bars(
             for b in bars[-limit:]
         ],
         "price_kind": "HISTORY",
+        "attribution": attribution,
         "data_status": "HISTORICAL" if bars else "UNAVAILABLE",
         "currency": services.markets.get(market_id).spec.quote_currency,
         "observed_at": now.isoformat(),

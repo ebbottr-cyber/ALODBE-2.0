@@ -1,3 +1,4 @@
+import type { NewsFeed, NewsRegion } from "./types";
 import type { BealodCandidates, BinanceQuote, ObservationSources, SolanaPools, TechnicalScan, PaperFillPage } from "./types";
 import type { AcademyFeedback, ArchiveCoverage, CrossAssetResult, DcfAssumptions, DcfResult, InstrumentPage, InstrumentSelection } from "./types";
 import type { AutoWorkerDetail, ChartData, NotIntegratedTool, PaperPosition, ReplayRun, LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
@@ -106,7 +107,8 @@ export const api = {
   instruments: (market: string, q: string, after = "", signal?: AbortSignal) =>
     request<InstrumentPage>(`/api/data/instruments?${new URLSearchParams({ market_id: market, q, after })}`, { signal }),
   history: () => request<ArchiveCoverage>("/api/data/history"),
-  news: () => request<TerminalOverview["news"]>("/api/research/news"),
+  news: (region?: NewsRegion) =>
+    request<NewsFeed>(`/api/research/news/feed${region ? `?${new URLSearchParams({ region })}` : ""}`),
   technicalScan: (params: { market_id: string; q: string; after: string; profile: string }) =>
     request<TechnicalScan>(`/api/research/technical-scan?${new URLSearchParams(params)}`),
   crossAsset: (a: InstrumentSelection, b: InstrumentSelection, lag: number) =>
@@ -119,8 +121,11 @@ export const api = {
     return request<PaperFillPage>(`/api/research/paper-fills/${accountId}${query}`);
   },
   positions: (accountId: number) => request<PaperPosition[]>(`/api/paper/accounts/${accountId}/positions`),
-  chart: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
-    request<ChartData>(`/api/data/chart?${new URLSearchParams(params)}`),
+  chartSeries: (market: string) =>
+    request<{ market_id: string; items: InstrumentSelection[] }>(
+      `/api/data/chart-series?${new URLSearchParams({ market_id: market })}`),
+  chart: (params: InstrumentSelection, signal?: AbortSignal) =>
+    request<ChartData>(`/api/data/chart?${new URLSearchParams({ ...params })}`, { signal }),
   replays: (market?: string) =>
     request<ReplayRun[]>(`/api/academy/replays${market ? `?market_id=${encodeURIComponent(market)}` : ""}`),
   replay: (id: number) => request<ReplayRun>(`/api/academy/replays/${id}`),

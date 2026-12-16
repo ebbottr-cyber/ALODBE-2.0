@@ -1,0 +1,255 @@
+"""Bounded on-demand headline reads from first-party announcements."""
+
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
+from http.client import HTTPException
+from threading import Lock
+from time import monotonic
+from typing import Literal
+from urllib.error import URLError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
+
+Region = Literal["tr", "europe", "us"]
+MAX_BYTES = 512 * 1024
+MAX_AGE = timedelta(days=30)
+STALE_WINDOW = timedelta(hours=24)
+REFRESH_SECONDS = 120
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+
+
+@dataclass(frozen=True)
+class Source:
+    id: str
+    publisher: str
+    region: Region
+    url: str
+
+
+SOURCES = (
+    Source(
+        "tcmb",
+        "TCMB",
+        "tr",
+        "https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Duyurular/Basin/{year}",
+    ),
+    Source("ecb", "ECB", "europe", "https://www.ecb.europa.eu/rss/press.html"),
+    Source("sec", "SEC", "us", "https://www.sec.gov/news/pressreleases.rss"),
+    Source("bea", "BEA", "us", "https://apps.bea.gov/rss/rss.xml"),
+)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def download(url: str) -> bytes:
+    request = Request(
+        url, headers={"User-Agent": "ALODBE Research/2.0", "Accept-Encoding": "identity"}
+    )
+    deadline = monotonic() + 5
+    result = bytearray()
+    with build_opener(NoRedirect()).open(request, timeout=3) as response:
+        while chunk := response.read1(min(16_384, MAX_BYTES + 1 - len(result))):
+            result.extend(chunk)
+            if len(result) > MAX_BYTES or monotonic() >= deadline:
+                raise ValueError("news_feed_limit")
+    return bytes(result)
+
+
+class TcmbAnnouncements(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[tuple[str, str, str]] = []
+        self.link: tuple[str, str] | None = None
+        self.in_date = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        href = values.get("href") or ""
+        if tag == "a" and re.fullmatch(
+            r"/wps/wcm/connect/TR/TCMB\+TR/Main\+Menu/Duyurular/Basin/\d{4}/DUY\d{4}-\d+", href
+        ):
+            self.link = (values.get("title") or "", href)
+        if tag == "div" and values.get("class") == "collection-tag":
+            self.in_date = True
+
+    def handle_data(self, data: str) -> None:
+        if self.in_date and self.link and re.fullmatch(r"\d{2}/\d{2}/\d{4}", data.strip()):
+            self.rows.append((*self.link, data.strip()))
+            self.link = None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "div":
+            self.in_date = False
+
+
+def event_kind(title: str) -> str:
+    lower = title.casefold()
+    if any(
+        fragment in lower
+        for fragment in ("faiz oranlarına", "monetary policy decisions", "policy rate")
+    ):
+        return "rates"
+    if any(
+        fragment in lower for fragment in ("likidite yönetimi", "macroprudential", "makroihtiyati")
+    ):
+        return "liquidity"
+    if any(
+        fragment in lower for fragment in ("gross domestic product", "personal income and outlays")
+    ):
+        return "economic_data"
+    return "announcement"
+
+
+def parse(source: Source, raw: bytes, now: datetime) -> list[dict]:
+    # Accept ASCII and UTF-8 feeds. Disallow DTDs with entities before XML parsing.
+    body = raw.decode("utf-8-sig")
+    today = now.astimezone(ISTANBUL).date()
+    if source.id == "tcmb":
+        parser = TcmbAnnouncements()
+        parser.feed(body)
+        if not parser.rows:
+            raise ValueError("unknown_tcmb_format")
+        entries = parser.rows
+    else:
+        if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", body, re.IGNORECASE):
+            raise ValueError("disallowed_xml")
+        channel = ET.fromstring(body).find("channel")
+        if channel is None:
+            raise ValueError("missing_rss_channel")
+        entries = [
+            (item.findtext("title", ""), item.findtext("link", ""), item.findtext("pubDate", ""))
+            for item in channel.findall("item")[:100]
+        ]
+
+    official_host = urlsplit(source.url).hostname
+    hosts = {official_host, "www.bea.gov"} if source.id == "bea" else {official_host}
+    output = []
+    for title, href, raw_date in entries[:100]:
+        url = urljoin(source.url, href.strip())
+        parts = urlsplit(url)
+        title = " ".join(title.split())
+        if (
+            not title
+            or len(title) > 300
+            or len(url) > 2000
+            or parts.scheme != "https"
+            or parts.hostname not in hosts
+            or parts.username
+            or parts.password
+            or not href.strip()
+            or any(ord(char) < 33 for char in href.strip())
+        ):
+            continue
+        published_at = None
+        try:
+            if source.id == "tcmb":
+                day = datetime.strptime(raw_date, "%d/%m/%Y").date()
+                if not timedelta(0) <= today - day <= MAX_AGE:
+                    continue
+            else:
+                stamp = parsedate_to_datetime(raw_date)
+                if stamp.utcoffset() is None or not timedelta(0) <= now - stamp <= MAX_AGE:
+                    continue
+                day = stamp.astimezone(ISTANBUL).date()
+                published_at = stamp.astimezone(UTC).isoformat()
+        except (ValueError, OverflowError):
+            continue
+        output.append(
+            {
+                "title": title,
+                "url": url,
+                "publisher": source.publisher,
+                "published_at": published_at,
+                "published_on": day.isoformat(),
+                "region": source.region,
+                "event_kind": event_kind(title),
+                "source_state": "ready",
+            }
+        )
+    return output
+
+
+class OfficialNews:
+    def __init__(self) -> None:
+        self._locks = {source.id: Lock() for source in SOURCES}
+        self._results: dict[str, tuple[float, datetime | None, list[dict], str]] = {}
+
+    def _read(self, source: Source, now: datetime) -> tuple[dict, list[dict]]:
+        with self._locks[source.id]:
+            expiry, stamp, items, status = self._results.get(
+                source.id, (0, None, [], "unavailable")
+            )
+            if monotonic() >= expiry:
+                try:
+                    year = now.astimezone(ISTANBUL).year
+                    items = parse(source, download(source.url.format(year=year)), now)
+                    stamp, status = now, "ready"
+                except (OSError, URLError, ValueError, ET.ParseError, HTTPException):
+                    status = "stale" if stamp and now - stamp < STALE_WINDOW else "unavailable"
+                    if status == "unavailable":
+                        items = []
+                self._results[source.id] = (monotonic() + REFRESH_SECONDS, stamp, items, status)
+            return (
+                {
+                    "id": source.id,
+                    "publisher": source.publisher,
+                    "region": source.region,
+                    "status": status,
+                    "fetched_at": stamp.isoformat() if stamp else None,
+                },
+                [{**item, "source_state": status} for item in items],
+            )
+
+    def read(self, now: datetime, region: Region | None) -> tuple[list[dict], list[dict]]:
+        sources = [source for source in SOURCES if region is None or source.region == region]
+        with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+            pairs = list(pool.map(lambda source: self._read(source, now), sources))
+        return [state for state, _ in pairs], [item for _, items in pairs for item in items]
+
+
+def merge_news(local: dict, official: OfficialNews, now: datetime, region: Region | None) -> dict:
+    sources, items = official.read(now, region)
+    regions = {"bist": "tr", "xetra": "europe", "nasdaq": "us", "nyse": "us"}
+    for item in local["items"]:
+        impact = item.get("strategy_impact")
+        item_region = regions.get(impact["market_id"]) if impact else None
+        if region is None or region == item_region:
+            items.append(
+                {
+                    **item,
+                    "published_on": datetime.fromisoformat(item["published_at"])
+                    .astimezone(ISTANBUL)
+                    .date()
+                    .isoformat(),
+                    "region": item_region,
+                    "source_state": "local_snapshot",
+                    "event_kind": event_kind(item["title"]),
+                }
+            )
+    deduplicated: dict[str, dict] = {}
+    for item in items:
+        previous = deduplicated.get(item["url"])
+        if previous is None:
+            deduplicated[item["url"]] = item
+        elif item.get("strategy_impact"):
+            deduplicated[item["url"]] = {**previous, "strategy_impact": item["strategy_impact"]}
+    return {
+        "items": sorted(
+            deduplicated.values(),
+            key=lambda item: (item["published_on"], item["published_at"] or ""),
+            reverse=True,
+        )[:50],
+        "sources": sources,
+        "operator_snapshot_status": local["status"],
+        "observed_at": now.isoformat(),
+        "execution_allowed": False,
+    }

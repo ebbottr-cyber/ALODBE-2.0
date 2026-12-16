@@ -246,3 +246,18 @@ code { display: block; background: var(--bg); padding: 6px 8px; border-radius: 6
 .terminal-main :is(input, select, textarea, fieldset, label) { min-width: 0; max-width: 100%; }
 .terminal-main .scroll { max-width: 100%; }
 .terminal-main .card:has(> table) { overflow-x: auto; }
+.news-feed .news-item { border-bottom: 1px solid var(--line); padding-block: 8px; }
+.news-feed .news-item:last-child { border-bottom: 0; }
+.news-feed .news-item p { margin-block: 4px; }
+.market-chart .price-plot, .chart-expanded .price-plot { height: clamp(275px, 43vw, 560px); max-height: none; }
+.chart-expanded .price-plot { height: 67dvh; }
+.market-chart label:has(> select) { max-width: 100%; }
+.market-chart .chart-tools { align-items: flex-end; flex-direction: row; gap: 6px; }
+.market-chart .chart-tools button { padding-inline: 10px; }
+.chart-surface { fill: var(--bg); }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-axis { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-ohlc { padding: 6px 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.chart-annotation, .chart-region { stroke: var(--accent); stroke-width: 1.5; }
+.chart-region { fill: var(--accent); fill-opacity: .1; }
+.price-plot.drawing { cursor: crosshair; }

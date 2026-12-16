@@ -1,5 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChartBar } from "../api/types";
+
+const PRICE_FORMAT = new Intl.NumberFormat("tr-TR", { maximumSignificantDigits: 7 });
+const DATE_FORMAT = new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", timeZone: "UTC" });
+const TIME_FORMAT = new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+
+type DrawingMode = "trend" | "range";
+type ChartPoint = { time: string; price: number };
+type Drawing = { kind: DrawingMode; start: ChartPoint; end: ChartPoint };
 
 export interface TradeMarker { at: string; side: "entry" | "exit"; price: number }
 
@@ -19,6 +27,20 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
   const [offset, setOffset] = useState(0);
   const [active, setActive] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [tool, setTool] = useState<DrawingMode>();
+  const [anchor, setAnchor] = useState<ChartPoint>();
+  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const plot = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState({ width: 960, height: 420 });
+  useEffect(() => {
+    if (!plot.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize({ width: Math.max(200, Math.round(width)), height: Math.max(210, Math.round(height)) });
+    });
+    observer.observe(plot.current);
+    return () => observer.disconnect();
+  }, []);
   const end = history.length - offset;
   const raw = history.slice(Math.max(0, end - windowSize), end);
   let previousOpen = 0;
@@ -33,19 +55,24 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
       h: String(Math.max(high, nextOpen, nextClose)), l: String(Math.min(low, nextOpen, nextClose)) };
   }) : raw;
   if (bars.length < 2) return <p className="hint">Grafik için yeterli geçmiş veri yok.</p>;
-  const W = 720;
-  const H = 260;
-  const VH = 60;
-  const pad = 6;
+  const W = size.width;
+  const VH = Math.round(size.height * .17);
+  const H = size.height - VH - 26;
+  const bottom = H + VH;
+  const endX = W - (W < 550 ? 66 : 92);
+  const pad = 12;
   const o = bars.map((b) => Number(b.o));
   const h = bars.map((b) => Number(b.h));
   const l = bars.map((b) => Number(b.l));
   const c = bars.map((b) => Number(b.c));
   const v = bars.map((b) => Number(b.v));
-  const hi = Math.max(...h);
-  const lo = Math.min(...l);
+  const max = Math.max(...h);
+  const min = Math.min(...l);
+  const margin = max > min ? (max - min) * .045 : max * .01;
+  const hi = max + margin;
+  const lo = min - margin;
   const vmax = Math.max(...v, 1);
-  const step = (W - 2 * pad) / bars.length;
+  const step = (endX - pad) / bars.length;
   const x = (i: number) => pad + i * step + step / 2;
   const y = (p: number) => pad + ((hi - p) / (hi - lo || 1)) * (H - 2 * pad);
   const line = (vals: (number | null)[]) =>
@@ -56,6 +83,28 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
   const color = "var(--accent)";
   const cursor = active === null ? undefined : bars[active];
   const activeIndex = cursor ? active : null;
+  const quote = cursor ?? bars.at(-1)!;
+  const axisSteps = W < 550 ? 3 : 5;
+  const ticks = Array.from({ length: axisSteps + 1 }, (_, i) => hi - (hi - lo) * i / axisSteps);
+  const xSteps = Math.min(bars.length - 1, W < 550 ? 2 : 5);
+  const dateTicks = Array.from({ length: xSteps + 1 }, (_, i) => Math.round((bars.length - 1) * i / xSteps));
+  const isIntraday = Date.parse(times.at(-1)!) - Date.parse(times[0]) < 86400000;
+  const dateFormat = isIntraday ? TIME_FORMAT : DATE_FORMAT;
+  const verticalBar = (relativeX: number) => Math.min(bars.length - 1, Math.max(0, Math.floor((relativeX - pad) / step)));
+
+  function placeDrawing(relativeX: number, relativeY: number) {
+    if (!tool || mode === "volume" || relativeX > endX || relativeY < pad || relativeY > H - pad) return;
+    const point = {
+      time: times[verticalBar(relativeX)],
+      price: hi - (relativeY - pad) * (hi - lo) / (H - 2 * pad),
+    };
+    if (!anchor) setAnchor(point);
+    else {
+      setDrawings(current => [...current.slice(-19), { kind: tool, start: anchor, end: point }]);
+      setAnchor(undefined);
+      setTool(undefined);
+    }
+  }
 
   function resize(delta: number) {
     const count = Math.max(Math.min(10, history.length), Math.min(history.length, windowSize + delta));
@@ -74,17 +123,44 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
         <button type="button" className="secondary-button" onClick={() => resize(-20)} disabled={windowSize <= 10} aria-label="Yakınlaştır">+</button>
         <button type="button" className="secondary-button" onClick={() => resize(20)} disabled={windowSize >= history.length} aria-label="Uzaklaştır">−</button>
         <button type="button" className="secondary-button" onClick={() => setExpanded(value => !value)}>{expanded ? "Grafiği küçült" : "Grafiği genişlet"}</button>
+        <button type="button" className="secondary-button" disabled={mode === "volume"} aria-pressed={tool === "trend"}
+          onClick={() => { setTool(tool === "trend" ? undefined : "trend"); setAnchor(undefined); }}>Trend çizgisi</button>
+        <button type="button" className="secondary-button" disabled={mode === "volume"} aria-pressed={tool === "range"}
+          onClick={() => { setTool(tool === "range" ? undefined : "range"); setAnchor(undefined); }}>Fiyat bölgesi</button>
+        {drawings.length > 0 && <button type="button" className="secondary-button" onClick={() => setDrawings([])}>Çizimleri temizle</button>}
+
       </div>
       {windowSize < history.length && <label>Mum aralığı
         <input type="range" min={0} max={history.length - windowSize} value={history.length - windowSize - offset}
           onChange={event => { setOffset(history.length - windowSize - Number(event.target.value)); setActive(null); }} />
       </label>}
-      <svg viewBox={`0 0 ${W} ${H + VH}`} role="img" aria-label={title} preserveAspectRatio="none"
+      {tool && <p className="hint" role="status">{anchor ? "İkinci noktayı seçin." : "Grafikte ilk noktayı seçin."}</p>}
+      <div className="chart-ohlc hint">{quote.t} · A {quote.o} · Y {quote.h} · D {quote.l} · K {quote.c} · Hacim {quote.v}</div>
+      <svg ref={plot} className={`price-plot${tool ? " drawing" : ""}`} viewBox={`0 0 ${W} ${size.height}`}
+        role="img" aria-label={title} preserveAspectRatio="none"
+        onClick={event => {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          placeDrawing((event.clientX - bounds.left) / bounds.width * W,
+            (event.clientY - bounds.top) / bounds.height * size.height);
+        }}
         onPointerMove={event => {
           const bounds = event.currentTarget.getBoundingClientRect();
-          const i = Math.floor(((event.clientX - bounds.left) / bounds.width * W - pad) / step);
-          setActive(Math.min(bars.length - 1, Math.max(0, i)));
+          const relativeX = (event.clientX - bounds.left) / bounds.width * W;
+          setActive(relativeX <= endX ? verticalBar(relativeX) : null);
         }} onPointerLeave={() => setActive(null)}>
+        <rect className="chart-surface" x={0} y={0} width={W} height={size.height} />
+        {mode !== "volume" && ticks.map(tick => <g key={tick}>
+          <line className="chart-grid" x1={pad} x2={endX} y1={y(tick)} y2={y(tick)} />
+          <text className="chart-axis" x={W - 8} textAnchor="end" y={y(tick) + 4}>{PRICE_FORMAT.format(tick)}</text>
+        </g>)}
+        {dateTicks.map((index, stepIndex) => <g key={index}>
+          <line className="chart-grid" x1={x(index)} x2={x(index)} y1={pad} y2={bottom} />
+          <text className="chart-axis" x={x(index)} y={bottom + 17}
+            textAnchor={stepIndex === 0 ? "start" : stepIndex === xSteps ? "end" : "middle"}>
+            {dateFormat.format(new Date(times[index]))}
+          </text>
+        </g>)}
+        <line className="chart-grid" x1={endX} x2={endX} y1={pad} y2={bottom} />
         {mode === "area" && <polygon points={`${x(0)},${lowerBound} ${closeLine} ${x(bars.length - 1)},${lowerBound}`} fill={color} fillOpacity=".20" />}
         {(mode === "line" || mode === "area") && <polyline points={closeLine} fill="none" stroke={color} strokeWidth="2" />}
         {bars.map((b, i) => {
@@ -97,7 +173,7 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
                 <line x1={x(i) - step * .34} x2={x(i)} y1={y(o[i])} y2={y(o[i])} />
                 <line x1={x(i)} x2={x(i) + step * .34} y1={y(c[i])} y2={y(c[i])} />
               </>}
-              <rect className="volume" x={x(i) - step * 0.35} width={Math.max(step * 0.7, 1)} y={H + VH - (v[i] / vmax) * (mode === "volume" ? H + VH - 4 : VH - 4)} height={(v[i] / vmax) * (mode === "volume" ? H + VH - 4 : VH - 4)} />
+              <rect className="volume" x={x(i) - step * 0.35} width={Math.max(step * 0.7, 1)} y={bottom - (v[i] / vmax) * (mode === "volume" ? bottom - 4 : VH - 4)} height={(v[i] / vmax) * (mode === "volume" ? bottom - 4 : VH - 4)} />
             </g>
           );
         })}
@@ -113,14 +189,25 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
           if (i < 0) return null;
           return <circle key={`${m.side}-${m.at}-${index}`} className={`marker ${m.side}`} cx={x(i)} cy={y(m.price)} r={4} />;
         })}
+        {mode !== "volume" && drawings.map((item, index) => {
+          const a = times.indexOf(item.start.time);
+          const b = times.indexOf(item.end.time);
+          if (a < 0 || b < 0) return null;
+          const ax = x(a), bx = x(b);
+          const ay = Math.max(pad, Math.min(H - pad, y(item.start.price)));
+          const by = Math.max(pad, Math.min(H - pad, y(item.end.price)));
+          return item.kind === "trend"
+            ? <line className="chart-annotation" key={index} x1={ax} y1={ay} x2={bx} y2={by} />
+            : <rect className="chart-region" key={index} x={Math.min(ax, bx)} y={Math.min(ay, by)}
+                width={Math.abs(ax - bx)} height={Math.abs(ay - by)} />;
+        })}
         {activeIndex !== null && <>
-          <line x1={x(activeIndex)} x2={x(activeIndex)} y1="0" y2={H + VH} stroke="var(--muted)" strokeDasharray="4 4" />
-          {mode !== "volume" && <line x1="0" x2={W} y1={y(c[activeIndex])} y2={y(c[activeIndex])} stroke="var(--muted)" strokeDasharray="4 4" />}
+          <line x1={x(activeIndex)} x2={x(activeIndex)} y1="0" y2={bottom} stroke="var(--muted)" strokeDasharray="4 4" />
+          {mode !== "volume" && <line x1="0" x2={endX} y1={y(c[activeIndex])} y2={y(c[activeIndex])} stroke="var(--muted)" strokeDasharray="4 4" />}
         </>}
       </svg>
       <figcaption className="hint">
-        {title} · {(mode !== "volume" && mode !== "heikin") ? "SMA20 / SMA50 · " : ""}Geçmiş veri
-        {cursor && <span className="chart-readout"> · {cursor.t} · O {cursor.o} · H {cursor.h} · L {cursor.l} · C {cursor.c} · V {cursor.v}</span>}
+        {title} · {(mode !== "volume" && mode !== "heikin") ? "SMA20 / SMA50 · " : ""}Geçmiş veri · Tarih ekseni UTC
       </figcaption>
     </figure>
   );

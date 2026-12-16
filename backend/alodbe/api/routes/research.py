@@ -4,13 +4,14 @@ from datetime import timedelta
 from decimal import Decimal, DecimalException
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from alodbe.api.deps import get_services
 from alodbe.api.routes.data import instruments, read_history
 from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import Candle, Timeframe
 from alodbe.data.news_snapshot import read_news
+from alodbe.data.official_news import Region, merge_news
 from alodbe.data.technical import summarize
 from alodbe.services import Services
 
@@ -116,8 +117,15 @@ def cross_asset(
 
 
 @router.get("/news")
-def news(services: Svc) -> dict:
+def news_snapshot(services: Svc) -> dict:
     return read_news(services.settings.data_dir / "news-snapshot.json", services.clock.now())
+
+
+@router.get("/news/feed")
+def news(request: Request, services: Svc, region: Region | None = None) -> dict:
+    now = services.clock.now()
+    local = read_news(services.settings.data_dir / "news-snapshot.json", now)
+    return merge_news(local, request.app.state.official_news, now, region)
 
 
 @router.get("/technical-scan")

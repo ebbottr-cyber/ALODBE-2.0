@@ -387,3 +387,52 @@ describe("App", () => {
     expect(screen.getByText("entegre değil")).toBeInTheDocument();
   });
 });
+
+it("opens a market-scoped chart automatically in all six terminals", async () => {
+  window.history.replaceState(null, "", "/#/home");
+  localStorage.clear();
+  const labels = {
+    bist: "BIST", nasdaq: "NASDAQ", nyse: "NYSE", xetra: "XETRA",
+    binance_futures: "Binance Futures USDM", bealod_solana: "BEALOD Solana",
+  };
+  const chartRequests: string[] = [];
+  const response = (data: unknown) => new Response(JSON.stringify(data));
+  vi.stubGlobal("fetch", vi.fn(async (raw: string) => {
+    const url = new URL(raw, "http://localhost");
+    const market = url.searchParams.get("market_id");
+    if (url.pathname === "/api/auth/verify") return new Response(null, { status: 204 });
+    if (url.pathname === "/api/data/chart-series") return response({
+      market_id: market, items: [{ market_id: market, adapter_id: `csv_${market}`, symbol: `FIX-${market}`, timeframe: "1d" }],
+    });
+    if (url.pathname === "/api/data/chart") {
+      chartRequests.push(url.searchParams.get("symbol") ?? "");
+      return response({
+        market_id: market, adapter_id: `csv_${market}`, symbol: `FIX-${market}`, timeframe: "1d",
+        bars: [
+          { t: "2026-12-10T00:00:00Z", o: "10", h: "12", l: "9", c: "11", v: "50" },
+          { t: "2026-12-11T00:00:00Z", o: "11", h: "13", l: "10", c: "12", v: "61" },
+        ], price_kind: "HISTORY",
+      });
+    }
+    if (url.pathname === "/api/research/news/feed") return response({
+      items: [{
+        title: "Duyuru testi", url: "https://www.tcmb.gov.tr/", publisher: "TCMB",
+        published_on: "2026-12-10", published_at: null, region: "tr",
+        event_kind: "rates", source_state: "ready",
+      }],
+      sources: [], observed_at: "2026-12-16T00:00:00Z",
+    });
+    return new Response(JSON.stringify({ detail: "test_no_data" }), { status: 404 });
+  }));
+  render(<App />);
+  await login();
+  for (const [market, label] of Object.entries(labels)) {
+    fireEvent.click(screen.getByRole("tab", { name: label }));
+    expect(await screen.findByRole("img", { name: `FIX-${market} 1d` })).toBeInTheDocument();
+    if (market === "bist") {
+      expect(await screen.findByRole("link", { name: "Duyuru testi" })).toBeInTheDocument();
+      expect(screen.getByText(/Yayın saati verilmedi/)).toBeInTheDocument();
+    }
+  }
+  expect(chartRequests).toEqual(Object.keys(labels).map(market => `FIX-${market}`));
+});

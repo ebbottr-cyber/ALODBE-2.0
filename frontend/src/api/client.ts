@@ -1,4 +1,4 @@
-import type { AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
+import type { LearningReport, LearningRequest, OptimizationRun, AcademyJob, AcademyModel, ResearchArtifact, AIIntegration, BealodShadowStatus, DataQuality, DataSourceStatus, EquityResearch, EtreStatus, HealthDetailed, Market, PaperAccount, RiskOverview, OfficeHealth, OfficeSnapshot, TerminalOverview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -80,6 +80,13 @@ export const api = {
     request<AcademyJob>(`/api/ai/models/${id}/train`, { method: "POST", body: JSON.stringify(b) }),
   researchArtifact: (id: number) => request<ResearchArtifact>(`/api/ai/jobs/${id}/artifact`),
   dataSources: () => request<DataSourceStatus[]>("/api/data/sources"),
+  learning: () => request<LearningReport>("/api/academy/learning"),
+  learningRequests: () => request<LearningRequest[]>("/api/academy/requests"),
+  refreshLearningRequests: () =>
+    request<LearningRequest[]>("/api/academy/requests/refresh", { method: "POST" }),
+  optimizations: () => request<OptimizationRun[]>("/api/academy/optimizations"),
+  startOptimization: (b: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>
+    request<OptimizationRun>("/api/academy/optimizations", { method: "POST", body: JSON.stringify(b) }),
   equityResearch: (market: string, params: Record<string, string>) =>
     request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
   checkQuality: (params: { market_id: string; adapter_id: string; symbol: string; timeframe: string }) =>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from alodbe.ai.optimization_service import OptimizationService
 from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
 from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor
@@ -59,6 +60,7 @@ class Services:
     history_catalog: V131Catalog | None = None
     bealod_watchlist: BealodWatchlistService | None = None
     instance_lock: InstanceLock | None = None
+    optimizations: OptimizationService | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
@@ -68,6 +70,8 @@ class Services:
                 self.bealod_watchlist.stop()
             self.bealod_shadow.stop()
             self.training.shutdown()
+            if self.optimizations is not None:
+                self.optimizations.join(5.0)
         finally:
             if self.instance_lock is not None:
                 self.instance_lock.release()
@@ -160,6 +164,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     # Fail only jobs whose owner process is gone (lease/PID check), never a live one.
     training.recover_interrupted()
     promotions = PromotionService(db, models, training, clock)
+    optimizations = OptimizationService(db, data_sources, gate, clock)
     binance_quotes = (
         BinancePublicQuotes(clock=clock) if settings.binance_observations_approved else None
     )
@@ -212,6 +217,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         models=models,
         training=training,
         promotions=promotions,
+        optimizations=optimizations,
         research_gate=gate,
         office=office,
         auto=auto,

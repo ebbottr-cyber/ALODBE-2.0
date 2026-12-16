@@ -116,7 +116,7 @@ class ResearchGate:
         return None
 
     def acquire(self, kind: str) -> str:
-        if kind not in ("training", "simulation", "data_quality"):
+        if kind not in ("training", "simulation", "data_quality", "optimization"):
             raise ValueError("invalid_research_workload")
         with self._lock:
             if self._active is not None:

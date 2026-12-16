@@ -5,7 +5,7 @@ import App from "../App";
 const health = {
   status: "ok",
   foundation: "FOUNDATION V2.0.001",
-  version: "2.0.15",
+  version: "2.0.23",
   time: "2026-12-15T00:00:00+00:00",
   uptime_seconds: 3,
   checks: { database: "ok", trading_mode_paper: "ok", live_trading_disabled: "ok" },

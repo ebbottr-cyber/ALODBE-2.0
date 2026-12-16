@@ -165,14 +165,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
-          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.023-Update.zip'
           $python = (Get-Command python.exe).Source
           & $python -I -B scripts/package_windows.py --output $zip --commit $commit
           if ($LASTEXITCODE -ne 0) { throw 'ZIP_BUILD_FAILED' }
           & ./scripts/test_windows_package.ps1 -Package $zip -Commit $commit -Python $python
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  ALODBE-V2.0.015-AutoPaper-Update.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.sha256') -Encoding ascii
-          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.commit') -Encoding ascii
+          "$hash  ALODBE-V2.0.023-Update.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.023-Update.sha256') -Encoding ascii
+          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.023-Update.commit') -Encoding ascii
       - name: Build the installed VPS release package (update baseline)
         shell: bash
         env:
@@ -197,12 +197,12 @@ jobs:
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
           $python = (Get-Command python.exe).Source
-          $log = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-windows-update-test.log'
+          $log = Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.023-windows-update-test.log'
           # Separate process: its exit code is the test result, checked explicitly below.
           & pwsh -NoProfile -NonInteractive -File ./scripts/test_windows_update.ps1 `
             -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.014-installed.zip') `
             -OldCommit 'fc808d04837b96c6718948f0ed76b15740213936695133771620b92323ed1005' `
-            -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.015-AutoPaper-Update.zip') `
+            -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.023-Update.zip') `
             -Commit $commit -Python $python -Profile full 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
           $testExit = $LASTEXITCODE
           if ($testExit -ne 0) { throw "WINDOWS_UPDATE_TEST_FAILED_EXIT_$testExit" }
@@ -214,9 +214,9 @@ jobs:
         with:
           name: alodbe-windows-tested-package
           path: |
-            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.zip
-            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.sha256
-            ${{ runner.temp }}/ALODBE-V2.0.015-AutoPaper-Update.commit
-            ${{ runner.temp }}/ALODBE-V2.0.015-windows-update-test.log
+            ${{ runner.temp }}/ALODBE-V2.0.023-Update.zip
+            ${{ runner.temp }}/ALODBE-V2.0.023-Update.sha256
+            ${{ runner.temp }}/ALODBE-V2.0.023-Update.commit
+            ${{ runner.temp }}/ALODBE-V2.0.023-windows-update-test.log
           if-no-files-found: error
           retention-days: 14

@@ -3,7 +3,7 @@
 Çoklu piyasa, yapay zekâ destekli, profesyonel trading terminali. Sıfırdan yazılmıştır;
 eski Cyberbot kodu kullanılmaz.
 
-> **Durum: V2.0.015 otomatik Paper aktivasyon adayı (paket sürümü 2.0.15).** Kaynak kodu Paper ve
+> **Durum: V2.0.023 Academy, sürekli öğrenme ve strateji optimizasyonu adayı (paket sürümü 2.0.23).** Kaynak kodu Paper ve
 > araştırma moduyla sınırlıdır. Fixture ile geçen uçtan uca testler ve CI, VPS'deki
 > otomatik botların gerçek kaynaklarla çalıştığını veya piyasa performansını kanıtlamaz.
 
@@ -19,6 +19,12 @@ eski Cyberbot kodu kullanılmaz.
   riskler (satış simülasyonu, holder yoğunluğu, likidite kilidi) açıkça raporlanır.
 - Hisse piyasaları: V131 geçmişi yalnızca ısınma (warmup) için; lisanslı ücretsiz canlı
   kotasyon kaynağı bulunamadığı için otomatik Paper `BLOCKED` kalır.
+- V2.0.021: trailing stop, MFE/MAE/sinyal skoru/risk kaydı; ön kontrolü geçmeyen piyasa
+  aktive edilemez (`activation_blocked:<neden>`).
+- V2.0.022: kazanç/zarar ayrımı, hatalı sinyal oranı, istatistiksel bozulma ve PSI
+  sürüklenme analizi (en az 30 işlem); yeniden eğitim/karantina yalnızca öneri kuyruğu.
+- V2.0.023: walk-forward strateji optimizasyonu (5 aile, embargo, ayrı son test, maliyet
+  stresi, Monte Carlo, baseline karşılaştırması); sonuç rapordur, strateji değiştirmez.
 - Panel: V131 için uygulamaya ait türetilmiş katalog (arşive yazılmaz); `/api/dashboard`
   tam tablo taraması yapmaz.
 - LightGBM, River, Qlib, PyTorch, PPO, VectorBT ve NautilusTrader araştırma

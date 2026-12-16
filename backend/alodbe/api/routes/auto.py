@@ -144,3 +144,38 @@ def resolve_learning_request(services: Svc, request_id: int, body: ResolveBody) 
         return learning.resolve(services.db, services.clock, request_id, body.status, body.note)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class OptimizeBody(BaseModel):
+    market_id: str = Field(max_length=40)
+    symbol: str = Field(min_length=1, max_length=64)
+    adapter_id: str = Field(max_length=80)
+    timeframe: str = Field(default="1d", max_length=4)
+    families: list[str] | None = Field(default=None, max_length=10)
+
+
+@academy_router.post("/optimizations", status_code=202)
+def start_optimization(services: Svc, body: OptimizeBody) -> dict:
+    """Walk-forward strategy search on stored history; the report never activates anything."""
+    get_engine(services, body.market_id)
+    try:
+        return services.optimizations.submit(
+            body.market_id, body.symbol, body.adapter_id, body.timeframe, body.families
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="unknown_data_source") from exc
+    except ValueError as exc:  # includes ResearchBlocked (busy / memory)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@academy_router.get("/optimizations")
+def list_optimizations(services: Svc, market_id: str | None = None) -> list[dict]:
+    return services.optimizations.list(market_id)
+
+
+@academy_router.get("/optimizations/{run_id}")
+def get_optimization(services: Svc, run_id: int) -> dict:
+    try:
+        return services.optimizations.get(run_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="optimization_not_found") from exc

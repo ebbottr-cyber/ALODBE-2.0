@@ -446,6 +446,28 @@ MIGRATIONS: list[tuple[int, str]] = [
             ON academy_requests(market_id, subject_kind, subject, action) WHERE status='open'
         """,
     ),
+    (
+        12,
+        # V2.0.023: strategy optimization runs (walk-forward reports, advice only).
+        """
+        CREATE TABLE strategy_optimizations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            adapter_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            families TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('running','completed','failed')),
+            progress TEXT NOT NULL,
+            decision TEXT,
+            report TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            finished_at TEXT
+        );
+        CREATE INDEX strategy_optimizations_market ON strategy_optimizations(market_id, id)
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

@@ -566,3 +566,17 @@ VPS kurulumu yapılmaz; gerçek emirler yasak kalır.
   `ALODBE-V2.0.015-AutoPaper-Update.zip` built and update-tested by Windows CI.
 - Open: VPS run, real source connectivity, AI inference; verdict RELEASE_BLOCKED.
 
+### V2.0.020–V2.0.023 — Academy, learning, optimization (local, not yet CI/VPS-verified)
+
+- V2.0.020: existing Academy reused (registry, chronological/purged splits, champion/
+  challenger, rollback, single RAM-gated research slot). XGBoost, FreqAI and Optuna
+  are not added (FreqAI is excluded by project rule; new packages would change the
+  hash-locked Windows dependency set). No training checkpoint/resume.
+- V2.0.021: trailing stop, MFE/MAE, signal score, risk per trade (migration 10);
+  activation refused unless preflight passes.
+- V2.0.022: learning analysis and advice-only retrain/quarantine requests (migration 11).
+  Online (River) learning not connected: no live inference, so no per-trade features.
+- V2.0.023: walk-forward optimizer (migration 12) under the shared research gate.
+  Multi-timeframe and ML-ensemble families not evaluated. Short side not evaluated.
+- Not done: per-market price charts and per-market model/strategy screens; CPU usage.
+

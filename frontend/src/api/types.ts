@@ -423,3 +423,67 @@ export interface AutoPaperWorkerStatus {
   interval_seconds: number;
   real_orders_allowed: false;
 }
+
+export interface LearningVerdict {
+  status: string;
+  trades: number;
+  p_mean_return_below_zero?: number;
+  p_win_rate_declined?: number;
+  signal_score_psi?: number | null;
+  feature_drift?: boolean | null;
+}
+
+export interface LearningSide {
+  trades: number;
+  avg_return_pct: number | null;
+  avg_holding_seconds: number | null;
+  avg_mfe_pct: number | null;
+  avg_mae_pct: number | null;
+}
+
+export interface LearningReport {
+  closed_trades: number;
+  winners: LearningSide;
+  losers: LearningSide;
+  strategies: Record<string, LearningVerdict>;
+  models: Record<string, LearningVerdict>;
+  online_learning: { status: string; reason: string };
+}
+
+export interface LearningRequest {
+  id: number;
+  market_id: string;
+  subject_kind: string;
+  subject: string;
+  action: string;
+  status: string;
+  created_at: string;
+}
+
+export interface OptimizationMetrics {
+  trades: number;
+  net_return: number;
+  sharpe?: number | null;
+  max_drawdown?: number;
+  profit_factor?: number | null;
+}
+
+export interface OptimizationRun {
+  id: number;
+  market_id: string;
+  symbol: string;
+  adapter_id: string;
+  timeframe: string;
+  families: string[];
+  status: string;
+  progress: string[];
+  decision: string | null;
+  error: string | null;
+  created_at: string;
+  report: {
+    selected_family?: string;
+    selected_params?: Record<string, unknown>;
+    reasons?: string[];
+    final_test?: { candidate: OptimizationMetrics; baseline: OptimizationMetrics; cost_stress: OptimizationMetrics };
+  } | null;
+}

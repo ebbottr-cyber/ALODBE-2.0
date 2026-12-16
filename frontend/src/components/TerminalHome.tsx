@@ -79,6 +79,14 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
   const ready = academy.integrations.filter((i) => i.status === "ready").length;
   return (
     <section className="terminal-home">
+      <section className="market-status-strip" aria-label="Piyasa motor durumları">
+        {data.markets.map((m) => (
+          <button key={m.id} className="secondary-button" onClick={() => navigate("markets")}>
+            <strong>{m.name}</strong>
+            <span>{AUTO_STATE_LABELS[m.auto_paper] ?? m.auto_paper}</span>
+          </button>
+        ))}
+      </section>
       <div className="terminal-heading">
         <div><p className="eyebrow">ALODBE / AI TRADING INTELLIGENCE</p><h2>Portföy merkezi</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
         <button className="secondary-button" onClick={reload}>Yenile</button>

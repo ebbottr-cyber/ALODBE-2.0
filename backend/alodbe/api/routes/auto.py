@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from alodbe.api.deps import get_engine, get_services
-from alodbe.auto import academy
+from alodbe.auto import academy, learning
 from alodbe.auto.trades import recent_trades
 from alodbe.paper.ledger import LedgerError
 from alodbe.services import Services
@@ -108,3 +108,39 @@ def feedback(services: Svc, market_id: str | None = None) -> dict:
     if market_id is not None:
         get_engine(services, market_id)
     return academy.metrics(services.db, market_id)
+
+
+class ResolveBody(BaseModel):
+    status: str = Field(max_length=20)
+    note: str = Field(max_length=500)
+
+
+@academy_router.get("/learning")
+def learning_report(services: Svc, market_id: str | None = None) -> dict:
+    """Winners vs losers, faulty signals, drift and degradation evidence (read-only)."""
+    if market_id is not None:
+        get_engine(services, market_id)
+    return learning.analysis(services.db, market_id)
+
+
+@academy_router.get("/requests")
+def learning_requests(services: Svc, market_id: str | None = None) -> list[dict]:
+    if market_id is not None:
+        get_engine(services, market_id)
+    return learning.requests(services.db, market_id)
+
+
+@academy_router.post("/requests/refresh")
+def refresh_learning_requests(services: Svc, market_id: str | None = None) -> list[dict]:
+    """Record retrain/quarantine requests from current evidence; no model is changed."""
+    if market_id is not None:
+        get_engine(services, market_id)
+    return learning.refresh_queue(services.db, services.clock, market_id)
+
+
+@academy_router.post("/requests/{request_id}")
+def resolve_learning_request(services: Svc, request_id: int, body: ResolveBody) -> dict:
+    try:
+        return learning.resolve(services.db, services.clock, request_id, body.status, body.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

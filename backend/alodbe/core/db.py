@@ -425,6 +425,27 @@ MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE academy_feedback ADD COLUMN mae_pct TEXT
         """,
     ),
+    (
+        11,
+        # V2.0.022: operator-visible learning requests (retrain / quarantine), advice only.
+        # One open request per subject and action; resolving it never changes a model.
+        """
+        CREATE TABLE academy_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            market_id TEXT NOT NULL,
+            subject_kind TEXT NOT NULL CHECK (subject_kind IN ('strategy','model')),
+            subject TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('retrain','quarantine')),
+            evidence TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('open','acknowledged','dismissed')),
+            note TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT
+        );
+        CREATE UNIQUE INDEX academy_requests_open
+            ON academy_requests(market_id, subject_kind, subject, action) WHERE status='open'
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

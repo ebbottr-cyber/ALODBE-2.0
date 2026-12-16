@@ -22,7 +22,12 @@ function MarketPortfolio({ marketId }: { marketId: string }) {
     <dt>Açık işlemler</dt><dd>{market.history.open_trades}</dd>
     <dt>Kapanan işlemler</dt><dd>{market.history.closed_trades}</dd>
     <dt>Akademi geri bildirimi</dt><dd>{market.academy_feedback_count}</dd>
-  </dl><p className="hint">Paper hesap verileri; canlı fiyat akışı değildir.</p></section>;
+  </dl><p className="hint">Paper hesap verileri; canlı fiyat akışı değildir.</p>
+    <h3>Açık paper pozisyonları</h3>
+    {data.portfolio.positions.filter(p => p.market_id === marketId).length === 0 ? <p>Gösterilecek iç pozisyon yok.</p> : <div className="scroll"><table><thead><tr><th>Sembol</th><th>Adet</th><th>Ortalama fiyat</th><th>Son kayıtlı fiyat</th><th>K/Z</th></tr></thead><tbody>{data.portfolio.positions.filter(p => p.market_id === marketId).map(p => <tr key={p.account_id + ":" + p.symbol}><td>{p.symbol}</td><td>{p.quantity}</td><td>{p.avg_price} {p.currency}</td><td>{p.last_fill_price} {p.currency}</td><td>{p.unrealized_pnl_last_fill} {p.currency}</td></tr>)}</tbody></table></div>}
+    {data.portfolio.positions_truncated && <p className="hint">Pozisyon listesi sınırlıdır.</p>}
+    <h3>Motor ve risk</h3><dl><dt>Son sinyal</dt><dd>{market.worker.last_signal ?? "—"}</dd><dt>Son fiyat zamanı</dt><dd>{market.worker.last_price_at ?? "—"}</dd><dt>Risk durdurma</dt><dd>{market.risk.kill_switch_active ? "Aktif" : "Pasif"}</dd></dl>
+    </section>;
 }
 
 function EtreObservation() {

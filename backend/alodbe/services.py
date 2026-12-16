@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import time
+import threading
 from dataclasses import dataclass, field
 
 from alodbe.ai.optimization_service import OptimizationService
 from alodbe.ai.promotion import PromotionService
 from alodbe.ai.registry import IntegrationRegistry, ModelRegistry, TrainingService
-from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor
+from alodbe.auto.supervisor import AutoPaperSupervisor, build_supervisor, parse_universe
 from alodbe.config import Settings
 from alodbe.core.clock import Clock, SystemClock
 from alodbe.core.db import Database
@@ -16,6 +17,9 @@ from alodbe.core.isolated import WorkerLimits
 from alodbe.core.procident import InstanceLock
 from alodbe.core.resources import ResearchGate
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
+from alodbe.data.binance_stream import BinanceBookStream
+from alodbe.data.binance_stream_transport import BinanceStreamTransport
+from alodbe.data.binance_hybrid_quotes import BinanceHybridQuotes
 from alodbe.data.candles import BinanceKlines
 from alodbe.data.csv_adapter import CsvFileAdapter
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
@@ -44,7 +48,7 @@ class Services:
     db: Database
     data_sources: DataSourceRegistry
     quotes: QuoteRegistry
-    binance_observations: BinancePublicQuotes | None
+    binance_observations: BinancePublicQuotes | BinanceHybridQuotes | None
     solana_observations: SolanaPoolObservations | None
     bealod_shadow: BealodShadow
     markets: MarketRegistry
@@ -61,6 +65,8 @@ class Services:
     bealod_watchlist: BealodWatchlistService | None = None
     instance_lock: InstanceLock | None = None
     optimizations: OptimizationService | None = None
+    binance_transport: BinanceStreamTransport | None = None
+    binance_thread: threading.Thread | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
 
     def close(self) -> None:
@@ -73,6 +79,10 @@ class Services:
             if self.optimizations is not None:
                 self.optimizations.join(5.0)
         finally:
+            if self.binance_transport is not None:
+                self.binance_transport.stop()
+            if self.binance_thread is not None:
+                self.binance_thread.join(6.0)
             if self.instance_lock is not None:
                 self.instance_lock.release()
 
@@ -180,6 +190,15 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
             watches,
             lambda: _held_bealod_mints(db),
         )
+    transport = None
+    thread = None
+    symbols = parse_universe(settings.auto_paper_universe).get('binance_futures', ())
+    if binance_quotes is not None and symbols:
+        from websocket import create_connection
+        book = BinanceBookStream(clock)
+        transport = BinanceStreamTransport(book, symbols, create_connection)
+        binance_quotes = BinanceHybridQuotes(book, binance_quotes)
+        thread = threading.Thread(target=transport.run, name='binance-book-stream', daemon=True)
     auto = build_supervisor(
         db=db,
         ledger=ledger,
@@ -201,7 +220,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         champion=promotions.champion,
         instance_id=training.instance_id,
     )
-    return Services(
+    services = Services(
         settings=settings,
         clock=clock,
         db=db,
@@ -224,4 +243,9 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         history_catalog=history_catalog,
         bealod_watchlist=bealod_watchlist,
         instance_lock=instance_lock,
+        binance_transport=transport,
+        binance_thread=thread,
     )
+    if thread is not None:
+        thread.start()
+    return services

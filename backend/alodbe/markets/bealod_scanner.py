@@ -31,6 +31,7 @@ from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
 from alodbe.data.candles import _get_json
 from alodbe.data.jupiter_quotes import STABLE_MINTS, WSOL_MINT, _rpc
+from alodbe.markets.gecko_discovery import TRENDING_URL, NEW_POOLS_URL, normalize_pools
 from alodbe.markets.bealod_shadow import _ADDRESS, MAX_WATCHES, Watch
 
 log = logging.getLogger(__name__)
@@ -238,24 +239,37 @@ class BealodScanner:
 
     def _scan(self) -> dict[str, Any]:
         now = self.clock.now()
-        try:
-            profiles = self._get(PROFILES_URL)
-        except (OSError, ValueError, DataSourceError) as exc:
-            return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
-        mints: list[str] = []
-        for p in profiles if isinstance(profiles, list) else []:
-            if isinstance(p, dict) and p.get("chainId") == "solana":
-                mint = p.get("tokenAddress")
-                if isinstance(mint, str) and _ADDRESS.fullmatch(mint) and mint not in mints:
-                    mints.append(mint)
-        mints = mints[: self.limits.max_profiles]
-        if not mints:
-            return {"status": "NO_SOLANA_PROFILES", "candidates": 0}
-        self._sleep(1.0)  # respect DEX Screener's per-endpoint limits
-        try:
-            candidates = parse_pairs(self._get(TOKENS_URL + ",".join(mints)), now)
-        except (OSError, ValueError, DataSourceError) as exc:
-            return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
+        source = "geckoterminal"
+        errors = []
+        pools = []
+        for url in (TRENDING_URL, NEW_POOLS_URL):
+            try:
+                pools.extend(normalize_pools(self._get(url)))
+            except (OSError, ValueError, DataSourceError) as exc:
+                errors.append(f"{type(exc).__name__}:{getattr(exc, 'code', '')}")
+            if url == TRENDING_URL:
+                self._sleep(2.1)
+        candidates = parse_pairs(pools, now)
+        if not candidates:
+            source = "dexscreener"
+            try:
+                profiles = self._get(PROFILES_URL)
+            except (OSError, ValueError, DataSourceError) as exc:
+                return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
+            mints: list[str] = []
+            for p in profiles if isinstance(profiles, list) else []:
+                if isinstance(p, dict) and p.get("chainId") == "solana":
+                    mint = p.get("tokenAddress")
+                    if isinstance(mint, str) and _ADDRESS.fullmatch(mint) and mint not in mints:
+                        mints.append(mint)
+            mints = mints[: self.limits.max_profiles]
+            if not mints:
+                return {"status": "NO_SOLANA_PROFILES", "candidates": 0}
+            self._sleep(1.0)  # respect DEX Screener's per-endpoint limits
+            try:
+                candidates = parse_pairs(self._get(TOKENS_URL + ",".join(mints)), now)
+            except (OSError, ValueError, DataSourceError) as exc:
+                return {"status": "SOURCE_UNAVAILABLE", "reason": type(exc).__name__}
         for c in candidates.values():
             market_checks(c, now, self.limits)
             c.unverified.extend(ALWAYS_UNVERIFIED)
@@ -281,7 +295,7 @@ class BealodScanner:
         counts: dict[str, int] = {}
         for c in candidates.values():
             counts[c.status] = counts.get(c.status, 0) + 1
-        return {"status": "SCANNED", "candidates": len(candidates), "by_status": counts}
+        return {"status": "SCANNED", "source": source, "source_errors": errors, "candidates": len(candidates), "by_status": counts}
 
     def _persist(self, candidates, now: datetime) -> None:
         stamp = utc_iso(now)

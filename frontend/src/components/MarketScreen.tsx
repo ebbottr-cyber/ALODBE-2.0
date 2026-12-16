@@ -56,6 +56,7 @@ export function MarketScreen({ marketId, instrument }: {
   const localSources = (sources.data ?? []).filter((s) => s.markets.includes(marketId) && !s.requires_network);
   const status = detail.data?.status;
   const trades = detail.data?.trades ?? [];
+  const performance = detail.data?.academy.overall;
   const limits = risk.data?.limits?.[marketId];
   const lastReplay = (replays.data ?? []).find((r) => r.status === "completed");
 
@@ -121,8 +122,8 @@ export function MarketScreen({ marketId, instrument }: {
     ? trades
         .filter((t) => t.symbol === chart.symbol)
         .flatMap((t) => [
-          { at: t.opened_at, side: "entry" as const, price: Number(t.entry_price) },
-          ...(t.closed_at && t.exit_price ? [{ at: t.closed_at, side: "exit" as const, price: Number(t.exit_price) }] : []),
+          { at: t.entry_observed_at ?? t.opened_at, side: "entry" as const, price: Number(t.entry_price) },
+          ...(t.closed_at && t.exit_price ? [{ at: t.exit_observed_at ?? t.closed_at, side: "exit" as const, price: Number(t.exit_price) }] : []),
         ])
     : [];
 
@@ -258,6 +259,14 @@ export function MarketScreen({ marketId, instrument }: {
 
       <article className="card">
         <h3>Otomatik Paper işlemleri</h3>
+        {performance && performance.trades > 0 && <dl className="kv">
+          <dt>İşlem modu</dt><dd>{executionLabel(status?.execution_mode)}</dd>
+          <dt>Kapanan işlem</dt><dd>{performance.trades}</dd>
+          <dt>Net K/Z</dt><dd>{fmt(performance.net_pnl)} {mine[0]?.currency}</dd>
+          <dt>Kazanma oranı</dt><dd>{performance.win_rate == null ? "—" : `%${fmt(String(performance.win_rate * 100))}`}</dd>
+          <dt>Kâr faktörü</dt><dd>{fmt(performance.profit_factor?.toString())}</dd>
+          <dt>Azami düşüş</dt><dd>{fmt(performance.max_drawdown)} {mine[0]?.currency}</dd>
+        </dl>}
         {trades.length === 0 ? <p className="hint">Henüz otomatik paper işlemi yok.</p> : (
           <div className="scroll"><table>
             <thead><tr><th>Sembol</th><th>İşlem modu</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Neden</th><th>Net K/Z</th></tr></thead>

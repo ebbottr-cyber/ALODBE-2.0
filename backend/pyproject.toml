@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alodbe"
-version = "2.0.27"
+version = "2.0.28"
 description = "ALODBE 2.0 - multi-market, AI-assisted trading terminal (paper trading only)"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -165,20 +165,20 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
-          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.025-Windows.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.028-Windows.zip'
           $python = (Get-Command python.exe).Source
           & $python -I -B scripts/package_windows.py --output $zip --commit $commit
           if ($LASTEXITCODE -ne 0) { throw 'ZIP_BUILD_FAILED' }
           & ./scripts/test_windows_package.ps1 -Package $zip -Commit $commit -Python $python
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  ALODBE-2.0-V2.0.025-Windows.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.025-Windows.sha256') -Encoding ascii
-          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.025-Windows.commit') -Encoding ascii
-      - name: Build the installed VPS release package (update baseline)
+          "$hash  ALODBE-2.0-V2.0.028-Windows.zip" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.028-Windows.sha256') -Encoding ascii
+          $commit | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.028-Windows.commit') -Encoding ascii
+      - name: Build the previous terminal release package
         shell: bash
         env:
           TOKEN: ${{ github.token }}
-          # Commit installed on the VPS (V2.0.014, PR #1 merge; tree equals 765410c).
-          OLD_COMMIT: fc808d04837b96c6718948f0ed76b15740213936695133771620b92323ed1005
+          # Verified previous final terminal branch head (V2.0.027).
+          OLD_COMMIT: 7bb7f4c19885ff558ab44cf497e9dceaa200210ad3b09d24155dcea0020bf4a6
         run: |
           set -euo pipefail
           git fetch -q --depth=1 --no-tags \
@@ -189,20 +189,20 @@ jobs:
           npm ci
           npm run build
           cd ..
-          python -I -B scripts/package_windows.py --output "$RUNNER_TEMP/ALODBE-V2.0.014-installed.zip" --commit "$OLD_COMMIT"
-      - name: Test in-place FULL-profile update from the VPS release (data, rollback)
+          python -I -B scripts/package_windows.py --output "$RUNNER_TEMP/ALODBE-V2.0.027-installed.zip" --commit "$OLD_COMMIT"
+      - name: Test in-place FULL-profile update from V2.0.027 (data, rollback)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'COMMIT_READ_FAILED' }
           $python = (Get-Command python.exe).Source
-          $log = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.025-windows-update-test.log'
+          $log = Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.028-windows-update-test.log'
           # Separate process: its exit code is the test result, checked explicitly below.
           & pwsh -NoProfile -NonInteractive -File ./scripts/test_windows_update.ps1 `
-            -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.014-installed.zip') `
-            -OldCommit 'fc808d04837b96c6718948f0ed76b15740213936695133771620b92323ed1005' `
-            -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.025-Windows.zip') `
+            -OldPackage (Join-Path $env:RUNNER_TEMP 'ALODBE-V2.0.027-installed.zip') `
+            -OldCommit '7bb7f4c19885ff558ab44cf497e9dceaa200210ad3b09d24155dcea0020bf4a6' `
+            -Package (Join-Path $env:RUNNER_TEMP 'ALODBE-2.0-V2.0.028-Windows.zip') `
             -Commit $commit -Python $python -Profile full 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
           $testExit = $LASTEXITCODE
           if ($testExit -ne 0) { throw "WINDOWS_UPDATE_TEST_FAILED_EXIT_$testExit" }
@@ -214,9 +214,9 @@ jobs:
         with:
           name: alodbe-windows-tested-package
           path: |
-            ${{ runner.temp }}/ALODBE-2.0-V2.0.025-Windows.zip
-            ${{ runner.temp }}/ALODBE-2.0-V2.0.025-Windows.sha256
-            ${{ runner.temp }}/ALODBE-2.0-V2.0.025-Windows.commit
-            ${{ runner.temp }}/ALODBE-2.0-V2.0.025-windows-update-test.log
+            ${{ runner.temp }}/ALODBE-2.0-V2.0.028-Windows.zip
+            ${{ runner.temp }}/ALODBE-2.0-V2.0.028-Windows.sha256
+            ${{ runner.temp }}/ALODBE-2.0-V2.0.028-Windows.commit
+            ${{ runner.temp }}/ALODBE-2.0-V2.0.028-windows-update-test.log
           if-no-files-found: error
           retention-days: 14

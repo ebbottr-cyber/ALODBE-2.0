@@ -14,6 +14,7 @@ import http.client
 import json
 import os
 import re
+import runpy
 import secrets
 import shutil
 import socket
@@ -34,7 +35,8 @@ FULL_EXTRAS = "ai-lightgbm,ai-river,ai-qlib,ai-torch,ai-rl,ai-vectorbt,ai-nautil
 FULL_LOCK = "backend/requirements/windows-py312-full.lock"
 BUILD_LOCK = "backend/requirements/windows-py312-build.lock"
 GIB = 1024**3
-OPERATOR_SCHEMA = "alodbe.operator_config.v4"
+OPERATOR_SCHEMA = "alodbe.operator_config.v5"
+V4_OPERATOR_SCHEMA = "alodbe.operator_config.v4"
 V3_OPERATOR_SCHEMA = "alodbe.operator_config.v3"
 V2_OPERATOR_SCHEMA = "alodbe.operator_config.v2"
 LEGACY_OPERATOR_SCHEMA = "alodbe.operator_config.v1"
@@ -53,6 +55,10 @@ V2_DEFAULTS = {
 V3_DEFAULTS = {"binance_signal_source": "etre_file", "bealod_dynamic_watchlist": False}
 #: V2.0.025 sources: each is a separate, explicit approval and stays off on upgrade.
 V4_DEFAULTS = {"binance_stream_approved": False, "bealod_gecko_approved": False}
+V5_DEFAULTS = {
+    "bealod_dex_approved": False, "equity_sync_approved": False, "delayed_equity_feeds": [],
+}
+DELAYED_SOURCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}")
 OPERATOR_FILE = "operator-config.json"
 OFFICE_SECRET = "office_read.dpapi"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -77,6 +83,9 @@ def operator_config(
     bealod_dynamic_watchlist: bool = False,
     binance_stream: bool = False,
     bealod_gecko: bool = False,
+    bealod_dex: bool = False,
+    equity_sync: bool = False,
+    delayed_equity_feeds: str | list[str] | None = None,
 ) -> dict:
     """Operator-approved runtime choices. Everything defaults to off.
 
@@ -102,6 +111,20 @@ def operator_config(
     feeds = sorted(set(quote_feed_markets or []))
     if not set(feeds) <= set(EQUITY_MARKETS):
         raise ValueError("QUOTE_FEED_MARKET_INVALID")
+    if isinstance(delayed_equity_feeds, str):
+        delayed_equity_feeds = [b.strip() for b in delayed_equity_feeds.split(";") if b.strip()]
+    delayed = list(delayed_equity_feeds or [])
+    delayed_markets = set()
+    for item in delayed:
+        market, _, value = item.partition("=")
+        source, _, permission = value.partition(",")
+        if (
+            market not in EQUITY_MARKETS or market in delayed_markets or market in feeds
+            or not DELAYED_SOURCE_RE.fullmatch(source)
+            or not permission.strip() or permission != permission.strip() or len(permission) > 200
+        ):
+            raise ValueError("DELAYED_EQUITY_FEED_INVALID_OR_CONFLICTING")
+        delayed_markets.add(market)
     if isinstance(auto_paper_universe, str):
         auto_paper_universe = [u.strip() for u in auto_paper_universe.split(";") if u.strip()]
     universe = list(auto_paper_universe or [])
@@ -125,6 +148,8 @@ def operator_config(
         raise ValueError("BEALOD_DYNAMIC_WATCHLIST_REQUIRES_SOLANA_APPROVAL")
     if binance_stream and not binance_observations:
         raise ValueError("BINANCE_STREAM_REQUIRES_BINANCE_APPROVAL")
+    if bealod_dex and not bealod_dynamic_watchlist:
+        raise ValueError("BEALOD_DEX_REQUIRES_DYNAMIC_WATCHLIST")
     if bealod_gecko and not bealod_dynamic_watchlist:
         raise ValueError("BEALOD_GECKO_REQUIRES_DYNAMIC_WATCHLIST")
     if bealod_auto_scan and not (
@@ -162,6 +187,9 @@ def operator_config(
         "bealod_dynamic_watchlist": bool(bealod_dynamic_watchlist),
         "binance_stream_approved": bool(binance_stream),
         "bealod_gecko_approved": bool(bealod_gecko),
+        "bealod_dex_approved": bool(bealod_dex),
+        "equity_sync_approved": bool(equity_sync),
+        "delayed_equity_feeds": delayed,
         "real_orders_allowed": False,
     }
 
@@ -178,7 +206,9 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         raw = {**V3_DEFAULTS, **raw, "schema": V3_OPERATOR_SCHEMA}
     if raw.get("schema") == V3_OPERATOR_SCHEMA:
         # V2.0.015..V2.0.023 file: the V2.0.025 sources (stream, GeckoTerminal) stay off.
-        raw = {**V4_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
+        raw = {**V4_DEFAULTS, **raw, "schema": V4_OPERATOR_SCHEMA}
+    if raw.get("schema") == V4_OPERATOR_SCHEMA:
+        raw = {**V5_DEFAULTS, **raw, "schema": OPERATOR_SCHEMA}
     if raw.get("schema") != OPERATOR_SCHEMA or raw.get("real_orders_allowed") is not False:
         raise ValueError("OPERATOR_CONFIG_INVALID")
     checked = operator_config(
@@ -198,6 +228,9 @@ def validate_operator(raw: dict, app_port: int) -> dict:
         bealod_dynamic_watchlist=raw["bealod_dynamic_watchlist"] is True,
         binance_stream=raw["binance_stream_approved"] is True,
         bealod_gecko=raw["bealod_gecko_approved"] is True,
+        bealod_dex=raw["bealod_dex_approved"] is True,
+        equity_sync=raw["equity_sync_approved"] is True,
+        delayed_equity_feeds=raw["delayed_equity_feeds"],
     )
     if checked != raw:
         raise ValueError("OPERATOR_CONFIG_INVALID")
@@ -408,6 +441,11 @@ def runtime_env(
         approved.get("binance_stream_approved") is True
     ).lower()
     env["ALODBE_BEALOD_GECKO_APPROVED"] = str(approved.get("bealod_gecko_approved") is True).lower()
+    env["ALODBE_BEALOD_DEX_APPROVED"] = str(approved.get("bealod_dex_approved") is True).lower()
+    if approved.get("equity_sync_approved") is True:
+        env["ALODBE_EQUITY_SYNC_PLAN"] = str(root / "var" / "equity-sync.json")
+    if approved.get("delayed_equity_feeds"):
+        env["ALODBE_DELAYED_EQUITY_FEEDS"] = ";".join(approved["delayed_equity_feeds"])
     return env
 
 
@@ -550,6 +588,9 @@ def install(args: argparse.Namespace) -> None:
         bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
         binance_stream=args.approve_binance_stream,
         bealod_gecko=args.approve_bealod_gecko,
+        bealod_dex=args.approve_bealod_dex,
+        equity_sync=args.approve_equity_sync,
+        delayed_equity_feeds=args.delayed_equity_feeds,
     )
     office_token = read_token_from_stdin() if args.office_read_token_stdin else None
     required = (12 if args.profile == "full" else 2) * GIB
@@ -728,6 +769,9 @@ def configure(args: argparse.Namespace) -> None:
         bealod_dynamic_watchlist=args.bealod_dynamic_watchlist,
         binance_stream=args.approve_binance_stream,
         bealod_gecko=args.approve_bealod_gecko,
+        bealod_dex=args.approve_bealod_dex,
+        equity_sync=args.approve_equity_sync,
+        delayed_equity_feeds=args.delayed_equity_feeds,
     )
     secret = root / "secrets" / OFFICE_SECRET
     no_reparse(secret)
@@ -1007,6 +1051,15 @@ def migrate(root: Path) -> int:
     return int(result.stdout.strip().splitlines()[-1])
 
 
+def require_update_memory() -> None:
+    resources = runpy.run_path(str(SOURCE / "backend" / "alodbe" / "core" / "resources.py"))
+    sample = resources["probe_memory"]()
+    if sample is None:
+        raise RuntimeError("UPDATE_MEMORY_MEASUREMENT_UNAVAILABLE")
+    if sample.available_bytes < 2 * 1024**3 or sample.available_bytes * 100 < 15 * sample.total_bytes:
+        raise RuntimeError("INSUFFICIENT_FREE_MEMORY_FOR_UPDATE")
+
+
 def update(args: argparse.Namespace) -> None:
     """Update an existing install in place; nothing is reinstalled from scratch."""
     require_windows()
@@ -1034,6 +1087,7 @@ def update(args: argparse.Namespace) -> None:
     needed = 3 * database.stat().st_size + 512 * 1024 * 1024
     if shutil.disk_usage(root).free < needed:
         raise RuntimeError("INSUFFICIENT_FREE_DISK_FOR_UPDATE")
+    require_update_memory()
     old_files, new_files = list(old_manifest["files"]), list(manifest["files"])
     history = root / "var" / "history" / "v131.sqlite3"
     history_before = history_identity(history)
@@ -1067,7 +1121,7 @@ def update(args: argparse.Namespace) -> None:
         with temp.open("x", encoding="utf-8") as stream:
             json.dump(new_receipt, stream, indent=2)
         os.replace(temp, root / RUNTIME)
-        write_operator(root, operator)  # v1/v2 files are rewritten as v3, new choices off
+        write_operator(root, operator)  # normalized older choices and safe defaults
         smoke(root, new_receipt, token, f"update-smoke-{stamp}.log")
         check_ledger(db_before, database_fingerprint(database))
         if history_identity(history) != history_before:
@@ -1183,6 +1237,9 @@ def main() -> None:
         parser_.add_argument("--bealod-dynamic-watchlist", action="store_true")
         parser_.add_argument("--approve-binance-stream", action="store_true")
         parser_.add_argument("--approve-bealod-gecko", action="store_true")
+        parser_.add_argument("--approve-bealod-dex", action="store_true")
+        parser_.add_argument("--approve-equity-sync", action="store_true")
+        parser_.add_argument("--delayed-equity-feeds", default="")
     change.add_argument("--keep-office-read-token", action="store_true")
     commands.add_parser("start")
     commands.add_parser("verify")

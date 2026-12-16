@@ -32,3 +32,21 @@ Güncelleme kod, makbuz, operatör yapılandırması ve SQLite için doğrulanm�
 ```
 
 V2.0.025 Market Data Recovery ile V2.0.027 SQLite şema sürümü aynıdır. Daha eski bir sürümden geldiyseniz ve güncelleme şemayı yükselttiyse varsayılan rollback işlemi güvenli şekilde reddedilir. `-RestoreDatabase` ayrı bir operatör kararıdır. Bu bayrakla yedek sonrasındaki Paper kayıtları etkin veritabanından çıkar ve rollback öncesi güvenlik yedeğinde saklanır. İki yedeğin de konumunu kaydedin. Bu Cloud makinesi Windows Server 2022 değildir. GitHub Actions sonucu için teslim kabul raporuna bakın.
+
+## V2.0.028
+
+V2.0.028 veritabanı şeması 16’dır. Güncelleme kod ve veritabanı yedeği, SHA-256 manifest doğrulaması, boş disk ve RAM denetimi, değişmeyen bağımlılık kilitlerinin doğrulanması, veri taşıma ve 8710 üzerinde yerel sağlık testi içerir. ZIP’in içindeki PWA, paketlenen commit’ten derlenir. Windows uygulaması bakım penceresinde durdurulur. Güncelleme bir servis veya zamanlanmış görev kurmaz.
+
+Dağıtım dosyaları aynı dizindeyken, ZIP’in SHA-256 değerini ve hedef commit’i teslim kaydıyla eşleştirin. `InstalledCommit` kurulum makbuzundaki 64 karakterlik değerdir.
+
+```powershell
+& .\apply_windows_package.ps1 -Package .\ALODBE-2.0-V2.0.028-Windows.zip -PackageSha256 '<doğrulanmış-zip-sha256>' -Commit '<teslimdeki-commit>' -InstalledCommit '<kurulum-makbuzundaki-commit>' -InstallRoot 'C:\ALODBE-2.0'
+```
+
+Windows yapılandırıcısı `-ApproveEquitySync`, `-DelayedEquityFeeds` ve `-ApproveBealodDex` seçeneklerini de saklayabilir. Bu seçenekler güncellemede kendiliğinden açılmaz. `-ApproveEquitySync` işletim dizinindeki `var\equity-sync.json` dosyasını kullanır. Kaynak sözleşmeleri ve izin kanıtları için [hisse güncelleme](EQUITY_SYNC.md), [gecikmeli Paper](DELAYED_EQUITY.md) ve [BEALOD](BEALOD_EXECUTION.md) belgelerine bakın.
+
+Başarı sonrası güncelleme öncesi sürüme dönüş şema farkı nedeniyle veritabanı yedeğini geri yüklemeyi gerektirir. Bu işlem güncelleme sonrasındaki hareketleri aktif defterden çıkarır. Geri alma başlamadan hemen önce alınan ayrı güvenlik yedeğinde bu hareketler korunur.
+
+```powershell
+& 'C:\ALODBE-2.0\scripts\rollback_windows.ps1' -InstallRoot 'C:\ALODBE-2.0' -Backup '<UPDATE_BACKUP-dizin-adı>' -RestoreDatabase
+```

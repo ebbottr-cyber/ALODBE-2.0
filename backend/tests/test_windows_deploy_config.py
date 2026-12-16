@@ -199,7 +199,7 @@ def test_legacy_v1_operator_file_upgrades_with_sources_off(deploy):
         "real_orders_allowed": False,
     }
     upgraded = deploy.validate_operator(legacy, 8710)
-    assert upgraded["schema"] == "alodbe.operator_config.v4"
+    assert upgraded["schema"] == "alodbe.operator_config.v5"
     assert upgraded["binance_signal_source"] == "etre_file"
     assert upgraded["bealod_dynamic_watchlist"] is False
     assert upgraded["bealod_size_quotes_approved"] is False
@@ -229,7 +229,7 @@ def test_v2_operator_file_upgrades_with_v2015_choices_off(deploy):
         "real_orders_allowed": False,
     }
     upgraded = deploy.validate_operator(v2, 8710)
-    assert upgraded["schema"] == "alodbe.operator_config.v4"
+    assert upgraded["schema"] == "alodbe.operator_config.v5"
     assert upgraded["binance_signal_source"] == "etre_file"
     assert upgraded["bealod_dynamic_watchlist"] is False
     assert upgraded["bealod_watchlist"] == [WATCH]
@@ -280,3 +280,52 @@ def test_vps_preflight_is_read_only():
     )
     assert not forbidden.findall(code)
     assert "PREFLIGHT_PASS" in text and "PREFLIGHT_FAIL" in text
+
+
+def test_operator_v5_exports_equity_feeds_and_independent_dex_approval(deploy, tmp_path):
+    config = deploy.operator_config(
+        app_port=8710,
+        quote_feed_markets="bist",
+        solana_observations=True,
+        bealod_dynamic_watchlist=True,
+        bealod_dex=True,
+        equity_sync=True,
+        delayed_equity_feeds="nasdaq=licensed-vendor,agreement",
+    )
+    assert deploy.validate_operator(config, 8710) == config
+    env = deploy.runtime_env(tmp_path, _receipt(), TOKEN, config)
+    assert env["ALODBE_BEALOD_DEX_APPROVED"] == "true"
+    assert env["ALODBE_BEALOD_GECKO_APPROVED"] == "false"
+    assert env["ALODBE_EQUITY_SYNC_PLAN"] == str(tmp_path / "var" / "equity-sync.json")
+    assert env["ALODBE_DELAYED_EQUITY_FEEDS"] == "nasdaq=licensed-vendor,agreement"
+    with pytest.raises(ValueError, match="DELAYED_EQUITY_FEED_INVALID_OR_CONFLICTING"):
+        deploy.operator_config(
+            app_port=8710,
+            quote_feed_markets="bist",
+            delayed_equity_feeds="bist=licensed-vendor,agreement",
+        )
+    v4 = {key: value for key, value in config.items() if key not in deploy.V5_DEFAULTS}
+    v4["schema"] = "alodbe.operator_config.v4"
+    upgraded = deploy.validate_operator(v4, 8710)
+    assert {key: upgraded[key] for key in deploy.V5_DEFAULTS} == deploy.V5_DEFAULTS
+
+
+def test_update_memory_preflight_fails_closed(deploy, monkeypatch):
+    from alodbe.core.resources import MemorySample
+
+    gib = 1024**3
+    for sample, expected in (
+        (None, "UPDATE_MEMORY_MEASUREMENT_UNAVAILABLE"),
+        (MemorySample(20 * gib, 2 * gib), "INSUFFICIENT_FREE_MEMORY_FOR_UPDATE"),
+    ):
+        monkeypatch.setattr(
+            deploy.runpy, "run_path", lambda _, value=sample: {"probe_memory": lambda: value}
+        )
+        with pytest.raises(RuntimeError, match=expected):
+            deploy.require_update_memory()
+    monkeypatch.setattr(
+        deploy.runpy,
+        "run_path",
+        lambda _: {"probe_memory": lambda: MemorySample(20 * gib, 4 * gib)},
+    )
+    deploy.require_update_memory()

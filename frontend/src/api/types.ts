@@ -522,6 +522,8 @@ export interface OptimizationRun {
 // --- V2.0.025: per-market screens, replay research, chart history -----------------
 export interface AutoTrade {
   execution_mode?: PaperExecutionMode;
+  entry_observed_at?: string | null;
+  exit_observed_at?: string | null;
   id: number;
   market_id: string;
   account_id: number;
@@ -562,7 +564,15 @@ export interface AutoWorkerDetail {
   status: AutoWorkerStatus;
   blocker: string | null;
   trades: AutoTrade[];
-  academy: Record<string, unknown>;
+  academy: {
+    overall?: {
+      trades: number;
+      net_pnl?: string;
+      win_rate?: number;
+      profit_factor?: number | null;
+      max_drawdown?: string;
+    };
+  };
 }
 
 export interface PaperPosition {

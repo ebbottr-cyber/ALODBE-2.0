@@ -131,7 +131,7 @@ Assert-Ledger (Get-Fingerprint) 'SEEDED'
 
 # 1) A table that collides with the new migration: the update must fail and roll back
 #    code, receipt, operator config and database (full profile: project reinstalled twice).
-'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE market_candles(x)"); c.commit()' | & $py -I -B - $database
+'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE equity_sync_state(x)"); c.commit()' | & $py -I -B - $database
 Assert-Native 'CONFLICT_FIXTURE'
 $before = Get-Fingerprint
 $null = Invoke-ExpectedFailure 'FORCED_MIGRATION_FAILURE' 'ROLLBACK_COMPLETE' @(
@@ -151,10 +151,11 @@ if (($verify -join "`n") -notmatch 'VERIFY_PASS') { throw 'ROLLBACK_VERIFY_FAILE
 Write-Host 'UPDATE_ROLLBACK_PASS'
 
 # 2) The real update through the one-command wrapper.
-'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("DROP TABLE market_candles"); c.commit()' | & $py -I -B - $database
+'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("DROP TABLE equity_sync_state"); c.commit()' | & $py -I -B - $database
 Assert-Native 'CONFLICT_CLEANUP'
 $before = (Get-Fingerprint) | ConvertFrom-Json
-& (Join-Path $new 'scripts\update_windows.ps1') -Commit $Commit -InstalledCommit $OldCommit -InstallRoot $target
+$sha = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash
+& (Join-Path $new 'scripts\apply_windows_package.ps1') -Package $Package -PackageSha256 $sha -Commit $Commit -InstalledCommit $OldCommit -InstallRoot $target
 $afterRaw = Get-Fingerprint
 $after = $afterRaw | ConvertFrom-Json
 foreach ($table in $before.tables.PSObject.Properties.Name) {
@@ -175,10 +176,11 @@ if ($receipt.commit -cne $Commit -or $receipt.updated_from -cne $OldCommit -or
     throw 'UPDATE_RECEIPT_INVALID'
 }
 $operator = Get-Content -LiteralPath (Join-Path $target 'operator-config.json') -Raw | ConvertFrom-Json
-if ($operator.schema -ne 'alodbe.operator_config.v4' -or -not $operator.binance_observations_approved -or
+if ($operator.schema -ne 'alodbe.operator_config.v5' -or -not $operator.binance_observations_approved -or
     $operator.binance_signal_source -ne 'etre_file' -or $operator.bealod_dynamic_watchlist -or
     $operator.binance_stream_approved -ne $false -or $operator.bealod_gecko_approved -ne $false -or
-    $operator.real_orders_allowed -ne $false) {
+    $operator.bealod_dex_approved -ne $false -or $operator.equity_sync_approved -ne $false -or
+    $operator.delayed_equity_feeds.Count -ne 0 -or $operator.real_orders_allowed -ne $false) {
     throw 'UPDATE_OPERATOR_CONFIG_INVALID'
 }
 $backups = @(Get-ChildItem -LiteralPath (Join-Path $target 'backups') -Directory)
@@ -201,13 +203,16 @@ $null = Invoke-ExpectedFailure 'REPEATED_UPDATE' 'ALREADY_AT_THIS_RELEASE' @(
 if ($Profile -eq 'full') {
     & $py -I -m pip install -e ((Join-Path $target 'backend') + '[dev]')
     Assert-Native 'UPDATED_TEST_DEPENDENCIES'
+    & $py -I -m pip install --only-binary ':all:' --require-hashes -r (Join-Path $target 'backend\requirements\windows-py312-xgboost.lock')
+    Assert-Native 'UPDATED_XGBOOST_WHEELS'
+    $env:ALODBE_REQUIRE_XGBOOST_TESTS = '1'
     $env:ALODBE_REQUIRE_ML_TESTS = '1'
     $env:ALODBE_REQUIRE_QLIB_TESTS = '1'
     $env:ALODBE_REQUIRE_TORCH_TESTS = '1'
     $env:ALODBE_REQUIRE_SIMULATION = 'vectorbt,nautilus'
     Push-Location (Join-Path $target 'backend')
     try {
-        & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py tests/test_auto_paper_e2e.py tests/test_training_isolation.py tests/test_migrations_legacy.py tests/test_windows_update.py tests/test_history_catalog.py tests/test_candles.py tests/test_binance_trend.py tests/test_bealod_scanner.py tests/test_equity_warmup.py tests/test_binance_stream.py tests/test_gecko_discovery.py tests/test_equity_replay.py tests/test_six_market_isolation.py
+        & $py -I -m pytest -rs tests/test_supervised.py tests/test_external_simulation.py tests/test_auto_paper_e2e.py tests/test_training_isolation.py tests/test_migrations_legacy.py tests/test_windows_update.py tests/test_history_catalog.py tests/test_candles.py tests/test_binance_trend.py tests/test_bealod_scanner.py tests/test_equity_warmup.py tests/test_binance_stream.py tests/test_gecko_discovery.py tests/test_equity_replay.py tests/test_six_market_isolation.py tests/test_equity_sync.py tests/test_delayed_equity.py
         Assert-Native 'UPDATED_FULL_PROFILE_TESTS'
         & $py -I -m pip check
         Assert-Native 'UPDATED_DEPENDENCY_CHECK'

@@ -1,20 +1,29 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ChartBar } from "../api/types";
+import { chartIndicators } from "./chartIndicators";
 
 export interface TradeMarker { at: string; side: "entry" | "exit"; price: number }
 
-function sma(values: number[], n: number): (number | null)[] {
-  return values.map((_, i) => {
-    if (i + 1 < n) return null;
-    let sum = 0;
-    for (let k = i + 1 - n; k <= i; k++) sum += values[k];
-    return sum / n;
-  });
-}
+const OVERLAYS = {
+  none: ["Kapalı", []],
+  sma: ["SMA 20 / 50", ["sma20", "sma50"]],
+  ema: ["EMA 20", ["ema20"]],
+  bands: ["Bollinger 20", ["upper", "sma20", "lower"]],
+} as const;
 
-/** Candlestick + volume + SMA20/50 + trade markers, drawn from stored history only. */
+const INDICATORS = {
+  none: ["Kapalı", []],
+  rsi: ["RSI 14", ["rsi"]],
+  macd: ["MACD 12 / 26 / 9", ["macd", "macdSignal"]],
+  atr: ["ATR 14", ["atr"]],
+} as const;
+
+/** Chart and technical studies use only the returned candle history. */
 export function PriceChart({ bars: history, markers = [], title }: { bars: ChartBar[]; markers?: TradeMarker[]; title: string }) {
   const [mode, setMode] = useState("candles");
+  const [overlay, setOverlay] = useState<keyof typeof OVERLAYS>("sma");
+  const [indicator, setIndicator] = useState<keyof typeof INDICATORS>("none");
+  const studies = useMemo(() => chartIndicators(history), [history]);
   const [windowSize, setWindowSize] = useState(history.length);
   const [offset, setOffset] = useState(0);
   const [active, setActive] = useState<number | null>(null);
@@ -42,20 +51,29 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
   const l = bars.map((b) => Number(b.l));
   const c = bars.map((b) => Number(b.c));
   const v = bars.map((b) => Number(b.v));
-  const hi = Math.max(...h);
-  const lo = Math.min(...l);
+  const showOverlay = !["volume", "heikin"].includes(mode);
+  const visible = (key: keyof typeof studies) => studies[key].slice(end - bars.length, end);
+  const overlays = showOverlay ? OVERLAYS[overlay][1].map(key => visible(key)) : [];
+  const overlayValues = overlays.flat().filter((value): value is number => value !== null);
+  const hi = Math.max(...h, ...overlayValues);
+  const lo = Math.min(...l, ...overlayValues);
   const vmax = Math.max(...v, 1);
   const step = (W - 2 * pad) / bars.length;
   const x = (i: number) => pad + i * step + step / 2;
   const y = (p: number) => pad + ((hi - p) / (hi - lo || 1)) * (H - 2 * pad);
-  const line = (vals: (number | null)[]) =>
-    vals.map((p, i) => (p === null ? "" : `${x(i).toFixed(1)},${y(p).toFixed(1)}`)).filter(Boolean).join(" ");
+  const line = (vals: (number | null)[], scale = y) =>
+    vals.map((p, i) => (p === null ? "" : `${x(i).toFixed(1)},${scale(p).toFixed(1)}`)).filter(Boolean).join(" ");
   const times = bars.map((b) => b.t);
   const closeLine = line(c);
   const lowerBound = H - pad;
   const color = "var(--accent)";
   const cursor = active === null ? undefined : bars[active];
   const activeIndex = cursor ? active : null;
+  const indicatorSeries = INDICATORS[indicator][1].map(key => visible(key));
+  const indicatorValues = indicatorSeries.flat().filter((value): value is number => value !== null);
+  const indicatorMin = indicator === "rsi" ? 0 : Math.min(0, ...indicatorValues);
+  const indicatorMax = indicator === "rsi" ? 100 : Math.max(0, ...indicatorValues);
+  const indicatorY = (value: number) => 70 - ((value - indicatorMin) / (indicatorMax - indicatorMin || 1)) * 60;
 
   function resize(delta: number) {
     const count = Math.max(Math.min(10, history.length), Math.min(history.length, windowSize + delta));
@@ -70,6 +88,14 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
           <option value="candles">Mum</option><option value="line">Çizgi</option>
           <option value="area">Alan</option><option value="ohlc">OHLC</option>
           <option value="heikin">Heikin Ashi</option><option value="volume">Hacim</option>
+        </select></label>
+        <label>Fiyat göstergesi <select value={overlay} disabled={!showOverlay}
+          onChange={event => setOverlay(event.target.value as keyof typeof OVERLAYS)}>
+          {Object.entries(OVERLAYS).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
+        <label>Alt gösterge <select value={indicator}
+          onChange={event => setIndicator(event.target.value as keyof typeof INDICATORS)}>
+          {Object.entries(INDICATORS).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
         </select></label>
         <button type="button" className="secondary-button" onClick={() => resize(-20)} disabled={windowSize <= 10} aria-label="Yakınlaştır">+</button>
         <button type="button" className="secondary-button" onClick={() => resize(20)} disabled={windowSize >= history.length} aria-label="Uzaklaştır">−</button>
@@ -101,10 +127,7 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
             </g>
           );
         })}
-        {mode !== "volume" && mode !== "heikin" && <>
-          <polyline className="sma fast" points={line(sma(history.map(b => Number(b.c)), 20).slice(end - bars.length, end))} />
-          <polyline className="sma slow" points={line(sma(history.map(b => Number(b.c)), 50).slice(end - bars.length, end))} />
-        </>}
+        {overlays.map((values, i) => <polyline key={i} className={`sma ${i % 2 ? "slow" : "fast"}`} points={line(values)} />)}
         {mode !== "volume" && markers.map((m, index) => {
           const stamp = Date.parse(m.at);
           if (!Number.isFinite(stamp) || stamp < Date.parse(times[0]) || stamp > Date.parse(times.at(-1)!)) return null;
@@ -118,8 +141,15 @@ export function PriceChart({ bars: history, markers = [], title }: { bars: Chart
           {mode !== "volume" && <line x1="0" x2={W} y1={y(c[activeIndex])} y2={y(c[activeIndex])} stroke="var(--muted)" strokeDasharray="4 4" />}
         </>}
       </svg>
+      {indicator !== "none" && (
+        indicatorValues.length > 0
+          ? <svg className="indicator-chart" viewBox={`0 0 ${W} 80`} role="img" aria-label={INDICATORS[indicator][0]}>
+              {indicatorSeries.map((values, i) => <polyline key={i} className={`sma ${i % 2 ? "slow" : "fast"}`} points={line(values, indicatorY)} />)}
+            </svg>
+          : <p className="hint">Bu gösterge için daha fazla mum gerekiyor.</p>
+      )}
       <figcaption className="hint">
-        {title} · {(mode !== "volume" && mode !== "heikin") ? "SMA20 / SMA50 · " : ""}Geçmiş veri
+        {title} · {showOverlay && overlay !== "none" ? `${OVERLAYS[overlay][0]} · ` : ""}Geçmiş veri
         {cursor && <span className="chart-readout"> · {cursor.t} · O {cursor.o} · H {cursor.h} · L {cursor.l} · C {cursor.c} · V {cursor.v}</span>}
       </figcaption>
     </figure>

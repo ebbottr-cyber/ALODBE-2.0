@@ -149,9 +149,11 @@ def recent_trades(db: Database, market_id: str, limit: int = 50) -> list[dict]:
         return [
             dict(r)
             for r in conn.execute(
-                "SELECT t.*, CASE WHEN d.order_id IS NULL THEN ? ELSE ? END AS execution_mode "
+                "SELECT t.*, CASE WHEN d.order_id IS NULL THEN ? ELSE ? END AS execution_mode, "
+                "d.observed_at AS entry_observed_at,e.observed_at AS exit_observed_at "
                 "FROM auto_paper_trades t LEFT JOIN delayed_equity_executions d "
-                "ON d.order_id=t.entry_order_id WHERE t.market_id=? ORDER BY t.id DESC LIMIT ?",
+                "ON d.order_id=t.entry_order_id LEFT JOIN delayed_equity_executions e "
+                "ON e.order_id=t.exit_order_id WHERE t.market_id=? ORDER BY t.id DESC LIMIT ?",
                 (LIVE_MODE, DELAYED_MODE, market_id, limit),
             )
         ]

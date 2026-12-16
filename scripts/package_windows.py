@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 MANIFEST = "release-manifest.json"
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_ROOTS = {"backend", "frontend", "scripts", "docs"}
-ALLOWED_FILES = {"README.md", "PROJECT_PLAN.md", "AGENTS.md", ".env.example"}
+ALLOWED_FILES = {"README.md", "PROJECT_PLAN.md", "AGENTS.md", ".env.example", "FINAL_PROGRESS.md"}
 FORBIDDEN_PARTS = {"var", "node_modules", ".git", ".venv", "secrets", "__pycache__"}
 
 
@@ -77,6 +77,7 @@ def build(output: Path, expected_commit: str) -> Path:
         "scripts/configure_windows.ps1",
         "scripts/verify_windows.ps1",
         "scripts/update_windows.ps1",
+        "scripts/apply_windows_package.ps1",
         "scripts/stop_windows.ps1",
         "scripts/backup_windows.ps1",
         "scripts/rollback_windows.ps1",

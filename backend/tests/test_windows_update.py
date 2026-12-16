@@ -129,6 +129,7 @@ def installed(deploy, tmp_path, monkeypatch):
 
     monkeypatch.setattr(deploy, "SOURCE", package)
     monkeypatch.setattr(deploy, "require_windows", lambda: None)
+    monkeypatch.setattr(deploy, "require_update_memory", lambda: None)
     monkeypatch.setattr(deploy, "check_port", lambda port: None)
     monkeypatch.setattr(deploy, "dpapi", lambda data, protect: data)
     calls = []
@@ -166,7 +167,7 @@ def test_update_backs_up_migrates_and_preserves_ledger_and_history(deploy, insta
     assert not (root / "backend/alodbe/gone.py").exists()
     assert json.loads((root / "release-manifest.json").read_text())["commit"] == NEW
     operator = json.loads((root / deploy.OPERATOR_FILE).read_text())
-    assert operator["schema"] == "alodbe.operator_config.v4"
+    assert operator["schema"] == "alodbe.operator_config.v5"
     assert operator["binance_observations_approved"] is True  # kept
     assert operator["binance_signal_source"] == "etre_file"  # new choice off
     db = deploy.database_fingerprint(root / "var" / "alodbe.db")

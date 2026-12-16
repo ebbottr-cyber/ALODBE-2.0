@@ -28,6 +28,9 @@ param(
     [switch]$BealodDynamicWatchlist,
     [switch]$ApproveBinanceStream,
     [switch]$ApproveBealodGecko,
+    [switch]$ApproveBealodDex,
+    [switch]$ApproveEquitySync,
+    [string]$DelayedEquityFeeds,
     [ValidateRange(1024,65535)][int]$OfficeHealthPort = 0,
     [string]$OfficeCaFile,
     # Prompts for the AI Office read token; it is stored with DPAPI, never on a command line.
@@ -53,6 +56,9 @@ $argv += @('--binance-signal-source',$BinanceSignalSource)
 if ($BealodDynamicWatchlist) { $argv += '--bealod-dynamic-watchlist' }
 if ($ApproveBinanceStream) { $argv += '--approve-binance-stream' }
 if ($ApproveBealodGecko) { $argv += '--approve-bealod-gecko' }
+if ($ApproveBealodDex) { $argv += '--approve-bealod-dex' }
+if ($ApproveEquitySync) { $argv += '--approve-equity-sync' }
+if ($DelayedEquityFeeds) { $argv += @('--delayed-equity-feeds',$DelayedEquityFeeds) }
 if ($OfficeHealthPort -ne 0) { $argv += @('--office-health-port',[string]$OfficeHealthPort) }
 if ($OfficeCaFile) { $argv += @('--office-ca-file',$OfficeCaFile) }
 if ($OfficeReadToken) {

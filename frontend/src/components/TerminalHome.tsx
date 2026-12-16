@@ -81,32 +81,6 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
         <div><p className="eyebrow">ALODBE / AI TRADING INTELLIGENCE</p><h2>Portföy merkezi</h2><p className="hint">Son okuma: {new Date(data.observed_at).toLocaleString("tr-TR")}</p></div>
         <button className="secondary-button" onClick={reload}>Yenile</button>
       </div>
-      <div className="market-strip" aria-label="Piyasa durum şeridi">
-        {data.markets.map((m) => (
-          <button key={m.id} onClick={() => navigate("markets")} className="market-tile">
-            <strong>{m.name}</strong>
-            <span>{m.session_open_now ? "Planlı seans açık" : "Planlı seans kapalı"}</span>
-            <Badge value={m.auto_paper} />
-            <span className="hint">{AUTO_STATE_LABELS[m.auto_paper] ?? m.auto_paper} · {m.strategy}</span>
-            <span className="hint">AI: {MODEL_LABELS[m.ai_model.status] ?? m.ai_model.status}</span>
-            {m.auto_account ? (
-              <span className="hint">
-                Bakiye {money(m.auto_account.cash, m.auto_account.currency)} · Değer {money(m.auto_account.equity, m.auto_account.currency)} ·{" "}
-                Günlük <span className={pnlClass(m.auto_account.daily_pnl)}>{m.auto_account.daily_pnl === null ? "bilinmiyor" : money(m.auto_account.daily_pnl, m.auto_account.currency)}</span> ·{" "}
-                Toplam <span className={pnlClass(m.auto_account.total_pnl)}>{money(m.auto_account.total_pnl, m.auto_account.currency)}</span>
-              </span>
-            ) : (
-              <span className="hint">Otomatik Paper hesabı bağlı değil</span>
-            )}
-            <span className="hint">{m.history.open_trades} açık · {m.history.closed_trades} kapanan işlem · Academy {m.academy_feedback_count}</span>
-            <span className="hint">Son sinyal: {m.worker.last_signal ?? "—"} · Son döngü: {when(m.worker.last_cycle_at)} · Son fiyat: {when(m.worker.last_price_at)}</span>
-            <span className="hint">Risk: {m.risk.kill_switch_active ? "kill switch aktif" : m.risk.trading_enabled ? "açık" : "işlem kapalı"}</span>
-            {m.auto_paper !== "AUTO_PAPER_RUNNING" && (m.blockers.length > 0 || m.no_trade_reason) && (
-              <span className="hint">İşlem yok: {(m.blockers.length > 0 ? m.blockers : [m.no_trade_reason]).map(label).join("; ")}</span>
-            )}
-          </button>
-        ))}
-      </div>
       <div className="terminal-columns">
         <article className="card terminal-wide">
           <div className="terminal-card-head"><h3>İç Paper portföyü</h3><button className="secondary-button" onClick={() => navigate("paper")}>Hesaplar</button></div>
@@ -138,6 +112,36 @@ export function TerminalHome({ navigate }: { navigate: (tab: "markets" | "paper"
             <dt>Araştırma durumu</dt><dd>{data.research_resources.admission_allowed ? "Hazır" : data.research_resources.reason}</dd>
           </dl>}
         </article>
+        <section className="terminal-market-section" aria-label="Piyasa merkezleri">
+          <h3>Piyasa merkezleri</h3>
+      <div className="market-strip" aria-label="Piyasa durum şeridi">
+        {data.markets.map((m) => (
+          <button key={m.id} onClick={() => navigate("markets")} className="market-tile">
+            <strong>{m.name}</strong>
+            <span>{m.session_open_now ? "Planlı seans açık" : "Planlı seans kapalı"}</span>
+            <Badge value={m.auto_paper} />
+            <span className="hint">{AUTO_STATE_LABELS[m.auto_paper] ?? m.auto_paper}</span>
+            <span className="hint">AI: {MODEL_LABELS[m.ai_model.status] ?? m.ai_model.status}</span>
+            {m.auto_account ? (
+              <span className="hint">
+                Bakiye {money(m.auto_account.cash, m.auto_account.currency)} · Değer {money(m.auto_account.equity, m.auto_account.currency)} ·{" "}
+                Günlük <span className={pnlClass(m.auto_account.daily_pnl)}>{m.auto_account.daily_pnl === null ? "bilinmiyor" : money(m.auto_account.daily_pnl, m.auto_account.currency)}</span> ·{" "}
+                Toplam <span className={pnlClass(m.auto_account.total_pnl)}>{money(m.auto_account.total_pnl, m.auto_account.currency)}</span>
+              </span>
+            ) : (
+              <span className="hint">Otomatik Paper hesabı bağlı değil</span>
+            )}
+            <span className="hint">{m.history.open_trades} açık · {m.history.closed_trades} kapanan işlem · Academy {m.academy_feedback_count}</span>
+            <span className="hint">Strateji: {m.strategy}</span>
+            <span className="hint">Son sinyal: {m.worker.last_signal ?? "—"} · Son döngü: {when(m.worker.last_cycle_at)} · Son fiyat: {when(m.worker.last_price_at)}</span>
+            <span className="hint">Risk: {m.risk.kill_switch_active ? "kill switch aktif" : m.risk.trading_enabled ? "açık" : "işlem kapalı"}</span>
+            {m.auto_paper !== "AUTO_PAPER_RUNNING" && (m.blockers.length > 0 || m.no_trade_reason) && (
+              <span className="hint">İşlem yok: {(m.blockers.length > 0 ? m.blockers : [m.no_trade_reason]).map(label).join("; ")}</span>
+            )}
+          </button>
+        ))}
+      </div>
+        </section>
         <article className="card terminal-wide">
           <h3>Açık pozisyonlar · {portfolio.position_count}</h3>
           {portfolio.positions.length === 0 ? <p>İç hesaplarda açık pozisyon yok.</p> : (

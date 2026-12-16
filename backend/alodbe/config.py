@@ -47,6 +47,7 @@ class Settings:
     bealod_gecko_approved: bool = False
     #: Operator-approved licensed quote feeds per equity market (see data/operator_feed).
     quote_feed_markets: tuple[str, ...] = ()
+    delayed_equity_feeds: tuple[str, ...] = ()
     #: Auto-paper symbol universe, e.g. ("nasdaq=AAPL,MSFT", "bist=THYAO").
     auto_paper_universe: tuple[str, ...] = ()
     #: Operator approved the Jupiter quote + Solana RPC sources for BEALOD sizes.
@@ -81,6 +82,7 @@ class Settings:
         etre_status_file = os.environ.get("ALODBE_ETRE_STATUS_FILE")
         etre_signal_file = os.environ.get("ALODBE_ETRE_SIGNAL_FILE")
         feeds = os.environ.get("ALODBE_QUOTE_FEED_MARKETS", "")
+        delayed_feeds = os.environ.get("ALODBE_DELAYED_EQUITY_FEEDS", "")
         universe = os.environ.get("ALODBE_AUTO_PAPER_UNIVERSE", "")
         bealod_watchlist = os.environ.get("ALODBE_BEALOD_WATCHLIST", "")
         equity_sync_plan = os.environ.get("ALODBE_EQUITY_SYNC_PLAN")
@@ -99,6 +101,7 @@ class Settings:
             etre_status_file=Path(etre_status_file) if etre_status_file else None,
             etre_signal_file=Path(etre_signal_file) if etre_signal_file else None,
             quote_feed_markets=tuple(v.strip() for v in feeds.split(",") if v.strip()),
+            delayed_equity_feeds=tuple(v.strip() for v in delayed_feeds.split(";") if v.strip()),
             binance_signal_source=os.environ.get("ALODBE_BINANCE_SIGNAL_SOURCE", "etre_file"),
             bealod_dynamic_watchlist=_env_bool("ALODBE_BEALOD_DYNAMIC_WATCHLIST", False),
             binance_stream_approved=_env_bool("ALODBE_BINANCE_STREAM_APPROVED", False),

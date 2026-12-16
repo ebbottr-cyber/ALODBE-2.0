@@ -115,9 +115,9 @@ def smoke(browser, token, output):
                 "binance_futures",
                 "bealod_solana",
             ):
-                expect(page.get_by_text("Auto Paper · Salt okunur")).to_be_visible()
-                assert not page.get_by_role("button", name="Başlat", exact=True).count()
-                assert not page.get_by_role("button", name="Durdur", exact=True).count()
+                expect(page.get_by_role("heading", name="Auto Paper denetimi")).to_be_visible()
+                expect(page.get_by_role("button", name="Başlat", exact=True)).to_be_disabled()
+                expect(page.get_by_role("button", name="Durdur", exact=True)).to_be_disabled()
             if width in (390, 1440) and route in ("home", "bist"):
                 if route == "bist":
                     expect(page.get_by_text("Gerçek emir", exact=True)).to_be_visible()

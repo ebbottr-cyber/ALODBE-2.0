@@ -43,8 +43,9 @@ function ResearchFeedback() {
     {data && <>
       <p className="hint">Kaynak Academy V2. Her kipte en fazla son 25 kayıt. Para birimleri birleştirilmez.</p>
       {[
-        { mode: "LIVE_PAPER", rows: data.live_paper.filter(item => item.execution_mode === "LIVE_PAPER" && !item.fixture) },
-        { mode: "REPLAY", rows: data.replay },
+        { mode: "Canlı kotasyonlu Paper", rows: data.live_paper.filter(item => !item.fixture) },
+        { mode: "Gecikmeli Paper", rows: (data.delayed_paper ?? []).filter(item => !item.fixture) },
+        { mode: "Tarihsel oynatma", rows: data.replay },
       ].map(group => <details key={group.mode}>
         <summary>{group.mode} · {group.rows.length} kayıt</summary>
         {group.rows.length > 0 && <div className="scroll"><table>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from alodbe.api.deps import get_engine, get_services
 from alodbe.auto import academy, learning
 from alodbe.auto.trades import recent_trades
+from alodbe.data.delayed_equity import LIVE_MODE
+from alodbe.data.delayed_equity import MODE as DELAYED_MODE
 from alodbe.paper.ledger import LedgerError
 from alodbe.services import Services
 
@@ -66,7 +68,9 @@ def detail(market_id: str, services: Svc) -> dict:
         "blocker": worker.automation.preflight(),
         "events": worker.events(50),
         "trades": recent_trades(services.db, worker.market_id),
-        "academy": academy.metrics(services.db, worker.market_id),
+        "academy": academy.metrics(
+            services.db, worker.market_id, execution_mode=worker.execution_mode
+        ),
     }
 
 
@@ -106,10 +110,14 @@ academy_router = APIRouter(prefix="/api/academy", tags=["academy"])
 
 
 @academy_router.get("/feedback")
-def feedback(services: Svc, market_id: str | None = None) -> dict:
+def feedback(
+    services: Svc,
+    market_id: str | None = None,
+    execution_mode: Literal["LIVE_QUOTE_PAPER", "DELAYED_AUTO_PAPER"] = LIVE_MODE,
+) -> dict:
     if market_id is not None:
         get_engine(services, market_id)
-    return academy.metrics(services.db, market_id)
+    return academy.metrics(services.db, market_id, execution_mode=execution_mode)
 
 
 class ResolveBody(BaseModel):
@@ -231,26 +239,39 @@ def get_replay(services: Svc, run_id: int) -> dict:
 
 
 @academy_router.get("/v2")
-def academy_v2(services: Svc, mode: str = "all", limit: int = 100) -> dict:
-    """Academy V2: LIVE_PAPER feedback and REPLAY research, always kept apart."""
-    if mode not in ("all", "live", "replay"):
-        raise HTTPException(status_code=422, detail="mode_must_be_all_live_or_replay")
+def academy_v2(
+    services: Svc, mode: Literal["all", "live", "delayed", "replay"] = "all", limit: int = 100
+) -> dict:
+    """Expose distinct evidence streams. Fixture fills stay out of production reports."""
     limit = max(1, min(limit, 500))
-    live: list[dict] = []
-    replay: list[dict] = []
-    if mode in ("all", "live"):
-        with services.db.connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM academy_feedback ORDER BY id DESC LIMIT ?", (limit,)
-            ).fetchall()
-        for r in rows:
-            item = dict(r)
-            item["execution_mode"] = item.get("execution_mode") or "LIVE_PAPER"
-            live.append(item)
-    if mode in ("all", "replay"):
-        replay = services.replays.academy_rows(limit)
+    with services.db.connection() as conn:
+        live = (
+            [
+                {**dict(row), "execution_mode": LIVE_MODE}
+                for row in conn.execute(
+                    "SELECT * FROM academy_feedback WHERE fixture=0 "
+                    "AND (execution_mode IN (?, 'LIVE_PAPER') OR execution_mode IS NULL) "
+                    "ORDER BY id DESC LIMIT ?",
+                    (LIVE_MODE, limit),
+                )
+            ]
+            if mode in ("all", "live")
+            else []
+        )
+        delayed = (
+            [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM academy_feedback WHERE fixture=0 AND execution_mode=? "
+                    "ORDER BY id DESC LIMIT ?",
+                    (DELAYED_MODE, limit),
+                )
+            ]
+            if mode in ("all", "delayed")
+            else []
+        )
     return {
         "live_paper": live,
-        "replay": replay,
-        "note": "REPLAY rows are research results and never count as live performance.",
+        "delayed_paper": delayed,
+        "replay": services.replays.academy_rows(limit) if mode in ("all", "replay") else [],
     }

@@ -142,7 +142,10 @@ def _verdict(rows: list[dict]) -> dict[str, Any]:
 
 
 def _rows(db: Database, market_id: str | None) -> list[dict]:
-    sql = "SELECT * FROM academy_feedback WHERE fixture=0"
+    sql = (
+        "SELECT * FROM academy_feedback WHERE fixture=0 "
+        "AND (execution_mode IS NULL OR execution_mode IN ('LIVE_PAPER','LIVE_QUOTE_PAPER'))"
+    )
     args: list[Any] = []
     if market_id is not None:
         sql += " AND market_id=?"

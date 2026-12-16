@@ -539,6 +539,39 @@ MIGRATIONS: list[tuple[int, str]] = [
         )
         """,
     ),
+    (
+        15,
+        """
+        ALTER TABLE auto_paper_workers ADD COLUMN execution_mode TEXT;
+        CREATE TABLE delayed_equity_intents (
+            account_id INTEGER NOT NULL REFERENCES paper_accounts(id),
+            symbol TEXT NOT NULL,
+            client_key TEXT NOT NULL,
+            generated_at TEXT NOT NULL,
+            target_open_at TEXT NOT NULL,
+            side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+            reason TEXT NOT NULL,
+            trade_id INTEGER REFERENCES auto_paper_trades(id),
+            signal_context TEXT NOT NULL,
+            PRIMARY KEY (account_id, symbol)
+        );
+        CREATE TABLE delayed_equity_executions (
+            order_id INTEGER PRIMARY KEY REFERENCES paper_orders(id),
+            price_type TEXT NOT NULL CHECK (price_type='OBSERVED_BAR_CLOSE'),
+            source_id TEXT NOT NULL,
+            permission_ref TEXT NOT NULL,
+            signal_at TEXT NOT NULL,
+            opened_at TEXT NOT NULL,
+            closed_at TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            available_at TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            simulated_at TEXT NOT NULL,
+            observed_price TEXT NOT NULL,
+            slippage_bps TEXT NOT NULL
+        )
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

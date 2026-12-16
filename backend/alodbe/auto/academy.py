@@ -17,6 +17,8 @@ from decimal import Decimal
 from typing import Any
 
 from alodbe.core.db import Database
+from alodbe.data.delayed_equity import LIVE_MODE
+from alodbe.data.delayed_equity import MODE as DELAYED_MODE
 
 MIN_TRADES_FOR_DRIFT = 40
 DRIFT_WINDOW = 20
@@ -68,7 +70,11 @@ def record_feedback(conn: sqlite3.Connection, trade_id: int, recorded_at: str) -
             t["model_version"],
             t["risk_pct"],
             *_excursion(t, Decimal(t["exit_price"])),
-            "LIVE_PAPER",  # only live paper trades ever reach this table
+            DELAYED_MODE
+            if conn.execute(
+                "SELECT 1 FROM delayed_equity_executions WHERE order_id=?", (t["entry_order_id"],)
+            ).fetchone()
+            else LIVE_MODE,
             _fill_source(conn, t["entry_order_id"]),
             _fill_source(conn, t["exit_order_id"]),
         ),
@@ -108,7 +114,9 @@ def _is_fixture(conn: sqlite3.Connection, trade: sqlite3.Row) -> bool:
     row = conn.execute(
         "SELECT price_source FROM paper_fills WHERE order_id=?", (trade["entry_order_id"],)
     ).fetchone()
-    return bool(row and str(row["price_source"]).startswith("fixture:"))
+    return bool(
+        row and str(row["price_source"]).startswith(("fixture:", f"{DELAYED_MODE}:fixture:"))
+    )
 
 
 def _std(values: list[float]) -> float:
@@ -165,10 +173,18 @@ def _group(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
 
 def metrics(
-    db: Database, market_id: str | None = None, include_fixture: bool = False
+    db: Database,
+    market_id: str | None = None,
+    include_fixture: bool = False,
+    execution_mode: str = LIVE_MODE,
 ) -> dict[str, Any]:
-    sql = "SELECT * FROM academy_feedback WHERE 1=1"
-    args: list[Any] = []
+    sql = "SELECT * FROM academy_feedback WHERE execution_mode=?"
+    if execution_mode == LIVE_MODE:
+        sql = (
+            "SELECT * FROM academy_feedback "
+            "WHERE (execution_mode IN (?, 'LIVE_PAPER') OR execution_mode IS NULL)"
+        )
+    args: list[Any] = [execution_mode]
     if market_id is not None:
         sql += " AND market_id=?"
         args.append(market_id)
@@ -197,6 +213,7 @@ def metrics(
     return {
         "market_id": market_id,
         "include_fixture": include_fixture,
+        "execution_mode": execution_mode,
         "feedback_count": len(rows),
         "overall": overall,
         "by_strategy": _group(rows, "strategy_id"),

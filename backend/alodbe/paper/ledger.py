@@ -32,6 +32,8 @@ from zoneinfo import ZoneInfo
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
+from alodbe.data.delayed_equity import MODE as DELAYED_MODE
+from alodbe.data.delayed_equity import SLIPPAGE_BPS, DelayedObservation
 from alodbe.data.quotes import ExecutionQuote, validate_quote
 from alodbe.markets.base import MarketEngine, OrderRequest
 from alodbe.markets.bealod_intents import BealodPaperIntent
@@ -428,7 +430,11 @@ class PaperLedger:
             validate_quote(quote, engine.id, quote.symbol, quote.side, Decimal(0), now)
             rows = conn.execute(
                 "SELECT p.account_id, p.quantity FROM paper_positions p "
-                "JOIN paper_accounts a ON a.id=p.account_id WHERE a.market_id=? AND p.symbol=?",
+                "JOIN paper_accounts a ON a.id=p.account_id WHERE a.market_id=? AND p.symbol=? "
+                "AND NOT EXISTS (SELECT 1 FROM auto_paper_trades t "
+                "JOIN delayed_equity_executions d "
+                "ON d.order_id=t.entry_order_id WHERE t.account_id=p.account_id "
+                "AND t.symbol=p.symbol AND t.status='open')",
                 (engine.id, quote.symbol),
             ).fetchall()
             marked = 0
@@ -586,6 +592,116 @@ class PaperLedger:
             account_id, engine, order, quote=quote, client_key=client_key, after_fill=after_fill
         )
 
+    def place_delayed_order(
+        self,
+        account_id: int,
+        engine: MarketEngine,
+        order: OrderRequest,
+        observation: DelayedObservation,
+        client_key: str,
+        after_fill: AfterFill,
+    ) -> OrderResult:
+        if not client_key or len(client_key) > 200:
+            raise LedgerError("client_key_required")
+        return self._record_order(
+            account_id,
+            engine,
+            order,
+            client_key=client_key,
+            after_fill=after_fill,
+            delayed=observation,
+        )
+
+    def mark_delayed_position(
+        self,
+        account_id: int,
+        engine: MarketEngine,
+        observation: DelayedObservation,
+    ) -> bool:
+        with self._db.transaction() as conn:
+            observation.validate(engine, observation.symbol, self._clock.now())
+            pos = conn.execute(
+                "SELECT p.marked_at FROM paper_positions p JOIN auto_paper_trades t "
+                "ON p.account_id=t.account_id AND p.symbol=t.symbol "
+                "JOIN delayed_equity_executions d ON d.order_id=t.entry_order_id "
+                "WHERE p.account_id=? AND p.symbol=? AND t.market_id=? "
+                "AND t.status='open' AND t.direction='long'",
+                (account_id, observation.symbol, engine.id),
+            ).fetchone()
+            if pos is None or (
+                pos["marked_at"]
+                and datetime.fromisoformat(pos["marked_at"]) >= observation.observed_at
+            ):
+                return False
+            conn.execute(
+                "UPDATE paper_positions SET last_price=?,marked_at=?,mark_source=? "
+                "WHERE account_id=? AND symbol=?",
+                (
+                    str(observation.close_price),
+                    utc_iso(observation.observed_at),
+                    f"{DELAYED_MODE}:{observation.source_id}",
+                    account_id,
+                    observation.symbol,
+                ),
+            )
+            self._record_equity_mark(conn, account_id, DELAYED_MODE)
+            return True
+
+    @staticmethod
+    def _validate_delayed_intent(
+        conn: sqlite3.Connection,
+        account_id: int,
+        engine: MarketEngine,
+        order: OrderRequest,
+        delayed: DelayedObservation,
+        client_key: str,
+        now: datetime,
+    ) -> sqlite3.Row:
+        delayed.validate(engine, order.symbol, now)
+        pending = conn.execute(
+            "SELECT * FROM delayed_equity_intents WHERE account_id=? AND symbol=? AND client_key=?",
+            (account_id, order.symbol, client_key),
+        ).fetchone()
+        if (
+            pending is None
+            or pending["side"] != order.side
+            or delayed.opened_at != datetime.fromisoformat(pending["target_open_at"])
+            or delayed.observed_at <= datetime.fromisoformat(pending["generated_at"])
+        ):
+            raise DataSourceError("delayed_intent_timeline_mismatch")
+        if (
+            order.price != delayed.simulated_price(order.side)
+            or order.price_source != f"{DELAYED_MODE}:{delayed.source_id}"
+            or order.quantity > delayed.max_quantity
+            or not engine.is_session_open(now)
+        ):
+            raise DataSourceError("delayed_execution_constraints")
+        position = conn.execute(
+            "SELECT quantity FROM paper_positions WHERE account_id=? AND symbol=?",
+            (account_id, order.symbol),
+        ).fetchone()
+        quantity = _d(position["quantity"]) if position else Decimal(0)
+        if order.side == "buy":
+            if quantity != 0 or pending["trade_id"] is not None:
+                raise DataSourceError("delayed_entry_requires_flat_position")
+        else:
+            trade = conn.execute(
+                "SELECT 1 FROM auto_paper_trades t "
+                "JOIN delayed_equity_executions d ON d.order_id=t.entry_order_id "
+                "WHERE t.id=? AND t.account_id=? AND t.symbol=? AND t.status='open' "
+                "AND t.direction='long' AND d.source_id=? AND d.permission_ref=?",
+                (
+                    pending["trade_id"],
+                    account_id,
+                    order.symbol,
+                    delayed.source_id,
+                    delayed.permission_ref,
+                ),
+            ).fetchone()
+            if trade is None or quantity <= 0 or quantity != order.quantity:
+                raise DataSourceError("delayed_exit_requires_matching_long")
+        return pending
+
     def order_by_client_key(self, account_id: int, client_key: str) -> dict | None:
         with self._db.connection() as conn:
             row = conn.execute(
@@ -621,6 +737,7 @@ class PaperLedger:
         bealod: BealodPaperIntent | None = None,
         client_key: str | None = None,
         after_fill: AfterFill | None = None,
+        delayed: DelayedObservation | None = None,
     ) -> OrderResult:
         # Private accounting primitive. Only isolated offline tests may omit a quote.
         order = engine.validate_order(order)  # raises LiveTradingForbiddenError / validation
@@ -647,6 +764,22 @@ class PaperLedger:
                 validate_quote(quote, engine.id, order.symbol, order.side, order.quantity, now)
                 if order.price != quote.price or order.price_source != quote.source_id:
                     raise DataSourceError("execution_quote_mismatch")
+            pending = None
+            if delayed is not None:
+                assert client_key is not None
+                pending = self._validate_delayed_intent(
+                    conn, account_id, engine, order, delayed, client_key, now
+                )
+            elif (
+                engine.spec.session is not None
+                and conn.execute(
+                    "SELECT 1 FROM auto_paper_trades t JOIN delayed_equity_executions d "
+                    "ON d.order_id=t.entry_order_id WHERE t.account_id=? AND t.symbol=? "
+                    "AND t.status='open'",
+                    (account_id, order.symbol),
+                ).fetchone()
+            ):
+                raise DataSourceError("delayed_position_requires_delayed_execution")
             limits = self._risk.get_limits(engine.id, conn=conn)
             kill_switch = self._risk.kill_switch_active(conn=conn)
             account = self._account_row(conn, account_id)
@@ -767,11 +900,34 @@ class PaperLedger:
                     str(order.price),
                     str(realized_total + realized),
                     now_iso,
-                    now_iso,
-                    "last_fill",
+                    utc_iso(delayed.observed_at) if delayed is not None else now_iso,
+                    DELAYED_MODE if delayed is not None else "last_fill",
                 ),
             )
             conn.execute("UPDATE paper_accounts SET cash=? WHERE id=?", (str(new_cash), account_id))
+            if delayed is not None:
+                conn.execute(
+                    "INSERT INTO delayed_equity_executions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        order_id,
+                        "OBSERVED_BAR_CLOSE",
+                        delayed.source_id,
+                        delayed.permission_ref,
+                        pending["generated_at"],
+                        utc_iso(delayed.opened_at),
+                        utc_iso(delayed.closed_at),
+                        utc_iso(delayed.observed_at),
+                        utc_iso(delayed.available_at),
+                        utc_iso(delayed.received_at),
+                        now_iso,
+                        str(delayed.close_price),
+                        str(SLIPPAGE_BPS),
+                    ),
+                )
+                conn.execute(
+                    "DELETE FROM delayed_equity_intents WHERE account_id=? AND symbol=?",
+                    (account_id, order.symbol),
+                )
             if after_fill is not None:
                 after_fill(
                     conn,

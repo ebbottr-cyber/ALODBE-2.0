@@ -11,6 +11,15 @@ function money(value: string | number, currency: string) {
 
 export const BLOCKER_LABELS: Record<string, string> = {
   execution_quote_source_not_configured: "Sunucu fiyat kaynağı bağlı değil",
+  delayed_feed_missing: "İzinli gecikmeli gözlem dosyası yok",
+  delayed_feed_empty: "Gecikmeli gözlem bulunamadı",
+  delayed_feed_invalid: "Gecikmeli veri dosyası okunamadı",
+  delayed_feed_duplicate_bar: "Gecikmeli akışta tekrar eden mum var",
+  delayed_feed_identity_or_permission_mismatch: "Gecikmeli akış kimliği veya izin kaydı eşleşmedi",
+  delayed_observation_stale: "Gecikmeli gözlem güncellik sınırını aştı",
+  delayed_session_closed: "Düzenli işlem seansı kapalı",
+  open_position_execution_mode_mismatch: "Açık pozisyonlar farklı bir Paper modunda",
+  execution_mode_reactivation_required: "İşlem modu değişti, yeniden etkinleştirin",
   operator_quote_feed_missing: "Lisanslı fiyat akışı dosyası yok",
   operator_quote_feed_permission_missing: "Fiyat akışı izin kaydı yok",
   operator_quote_feed_source_identity_missing: "Fiyat akışı kaynak kimliği yok",

@@ -6,12 +6,14 @@ import re
 from typing import Any
 
 from alodbe.auto.bealod import BealodAutomation
+from alodbe.auto.delayed_equity import DelayedEquityAutomation
 from alodbe.auto.signals import EquitySmaSignals
 from alodbe.auto.worker import AutoPaperWorker, QuoteDrivenAutomation
 from alodbe.core.clock import Clock
 from alodbe.core.db import Database
 from alodbe.data.binance_quotes import BinanceFundingHistory, BinancePublicQuotes
 from alodbe.data.candles import BinanceKlines, CandleStore
+from alodbe.data.delayed_equity import DelayedEquityFeed
 from alodbe.data.operator_feed import OperatorQuoteFeed, feed_path
 from alodbe.data.registry import DataSourceRegistry
 from alodbe.markets.bealod_paper import BealodPaperCycle, SizedPoolQuoteProvider
@@ -76,6 +78,7 @@ def build_supervisor(
     data_dir,
     universe: tuple[str, ...],
     quote_feed_markets: tuple[str, ...],
+    delayed_equity_feeds: tuple[str, ...] = (),
     binance_quotes: BinancePublicQuotes | None,
     binance_funding: BinanceFundingHistory | None,
     etre_signal_file,
@@ -90,6 +93,26 @@ def build_supervisor(
     unknown = set(quote_feed_markets) - set(EQUITY_MARKETS)
     if unknown:
         raise ValueError(f"quote_feed_unknown_market:{sorted(unknown)}")
+    delayed = {}
+    for binding in delayed_equity_feeds:
+        market, _, value = binding.partition("=")
+        source, _, permission = value.partition(",")
+        if (
+            market not in EQUITY_MARKETS
+            or market in delayed
+            or market in quote_feed_markets
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", source)
+            or not permission.strip()
+            or permission != permission.strip()
+            or len(permission) > 200
+        ):
+            raise ValueError("invalid_or_conflicting_delayed_equity_feed_binding")
+        delayed[market] = DelayedEquityFeed(
+            data_dir / "feeds" / market / "delayed_equity.json",
+            market,
+            source,
+            permission,
+        )
     workers: dict[str, AutoPaperWorker] = {}
 
     def make(engine, automation, interval):
@@ -139,6 +162,14 @@ def build_supervisor(
     )
     for market_id in EQUITY_MARKETS:
         engine = markets.get(market_id)
+        signals = EquitySmaSignals(engine, data_sources, symbols.get(market_id, ()))
+        if market_id in delayed:
+            make(
+                engine,
+                DelayedEquityAutomation(engine, signals, delayed[market_id]),
+                EQUITY_INTERVAL,
+            )
+            continue
         feed = None
         if market_id in quote_feed_markets:
             feed = OperatorQuoteFeed(market_id, feed_path(data_dir, market_id), clock)
@@ -146,7 +177,7 @@ def build_supervisor(
             engine,
             QuoteDrivenAutomation(
                 engine,
-                EquitySmaSignals(engine, data_sources, symbols.get(market_id, ())),
+                signals,
                 feed,
                 provider_blocker=feed.check if feed is not None else None,
                 max_entry_notional=None,

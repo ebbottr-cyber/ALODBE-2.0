@@ -491,6 +491,7 @@ export interface OptimizationRun {
 
 // --- V2.0.025: per-market screens, replay research, chart history -----------------
 export interface AutoTrade {
+  execution_mode?: PaperExecutionMode;
   id: number;
   market_id: string;
   account_id: number;
@@ -509,7 +510,10 @@ export interface AutoTrade {
   status: "open" | "closed";
 }
 
+export type PaperExecutionMode = "LIVE_QUOTE_PAPER" | "DELAYED_AUTO_PAPER";
+
 export interface AutoWorkerStatus {
+  execution_mode?: PaperExecutionMode;
   market_id: string;
   strategy: string;
   enabled: boolean;
@@ -707,6 +711,7 @@ export interface PaperFillPage {
 export interface AcademyFeedback {
   live_paper: { id: number; market_id: string; symbol: string; net_pnl: string | null;
     strategy_id: string; execution_mode: string; fixture: number }[];
+  delayed_paper?: AcademyFeedback["live_paper"];
   replay: { id: number; market_id: string; symbol: string; net_pnl: string | null;
     strategy_id: string; execution_mode: "REPLAY"; data_source: string }[];
 }

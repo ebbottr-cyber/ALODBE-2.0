@@ -12,6 +12,8 @@ from decimal import Decimal
 
 from alodbe.auto.academy import record_feedback
 from alodbe.core.db import Database
+from alodbe.data.delayed_equity import LIVE_MODE
+from alodbe.data.delayed_equity import MODE as DELAYED_MODE
 from alodbe.paper.ledger import AfterFill
 
 
@@ -147,8 +149,10 @@ def recent_trades(db: Database, market_id: str, limit: int = 50) -> list[dict]:
         return [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM auto_paper_trades WHERE market_id=? ORDER BY id DESC LIMIT ?",
-                (market_id, limit),
+                "SELECT t.*, CASE WHEN d.order_id IS NULL THEN ? ELSE ? END AS execution_mode "
+                "FROM auto_paper_trades t LEFT JOIN delayed_equity_executions d "
+                "ON d.order_id=t.entry_order_id WHERE t.market_id=? ORDER BY t.id DESC LIMIT ?",
+                (LIVE_MODE, DELAYED_MODE, market_id, limit),
             )
         ]
 

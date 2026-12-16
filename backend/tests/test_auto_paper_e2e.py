@@ -666,7 +666,7 @@ def test_trailing_stop_only_tightens_and_records_excursion(nasdaq_auto):
 
 
 def test_academy_v2_marks_live_paper_sources_and_refuses_duplicates(nasdaq_auto):
-    """V2.0.025: each live row says LIVE_PAPER and its fill sources; no duplicate feedback."""
+    """V2.0.025: each live row says LIVE_QUOTE_PAPER and its fill sources; no duplicate feedback."""
     services, worker, quotes, clock, account_id = nasdaq_auto
     worker.run_cycle()
     clock.set(clock.now() + timedelta(seconds=30))
@@ -682,5 +682,5 @@ def test_academy_v2_marks_live_paper_sources_and_refuses_duplicates(nasdaq_auto)
         ).fetchall()
     assert len(rows) == 1
     row = rows[0]
-    assert row["execution_mode"] == "LIVE_PAPER"
+    assert row["execution_mode"] == "LIVE_QUOTE_PAPER"
     assert row["entry_source"] == "fixture:quotes" and row["exit_source"] == "fixture:quotes"

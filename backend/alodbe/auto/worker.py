@@ -35,6 +35,7 @@ from alodbe.auto.trades import (
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
+from alodbe.data.delayed_equity import LIVE_MODE
 from alodbe.data.quotes import (
     ExecutionQuote,
     QuoteProvider,
@@ -147,6 +148,10 @@ class AutoPaperWorker:
     def market_id(self) -> str:
         return self.engine.id
 
+    @property
+    def execution_mode(self) -> str:
+        return getattr(self.automation, "execution_mode", LIVE_MODE)
+
     # --- persistence ------------------------------------------------------------
     def _row(self) -> dict | None:
         with self.db.connection() as conn:
@@ -194,7 +199,8 @@ class AutoPaperWorker:
 
     # --- operator control ----------------------------------------------------------
     def activation_phrase(self, account_id: int) -> str:
-        return f"AUTO PAPER {self.market_id} {account_id}"
+        prefix = "AUTO PAPER" if self.execution_mode == LIVE_MODE else "DELAYED AUTO PAPER"
+        return f"{prefix} {self.market_id} {account_id}"
 
     def activate(self, account_id: int, confirmation: str, note: str) -> dict:
         if confirmation != self.activation_phrase(account_id):
@@ -209,6 +215,8 @@ class AutoPaperWorker:
         # Only a market that passes its source, data and risk preflight can be activated;
         # a blocked one stays STOPPED and names its blocker.
         blocker = self.automation.preflight()
+        if blocker is None:
+            blocker = self._position_mode_blocker(account_id)
         if blocker is None and self.risk.kill_switch_active():
             blocker = "kill_switch_active"
         if blocker is None and not self.risk.get_limits(self.market_id).trading_enabled:
@@ -218,6 +226,7 @@ class AutoPaperWorker:
         now = utc_iso(self.clock.now())
         self._save(
             account_id=account_id,
+            execution_mode=self.execution_mode,
             enabled=1,
             approved_note=note.strip()[:500],
             approved_at=now,
@@ -229,6 +238,12 @@ class AutoPaperWorker:
 
     def deactivate(self, note: str = "") -> dict:
         self.stop()
+        row = self._row()
+        if row and row.get("account_id") is not None and self.engine.spec.session is not None:
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "DELETE FROM delayed_equity_intents WHERE account_id=?", (row["account_id"],)
+                )
         self._save(enabled=0, state="STOPPED", reason="operator_deactivated")
         self.event("state", {"state": "STOPPED", "reason": "operator_deactivated", "note": note})
         return self.status()
@@ -237,6 +252,9 @@ class AutoPaperWorker:
     def start(self) -> bool:
         row = self._row()
         if not row or not row["enabled"]:
+            return False
+        if (row["execution_mode"] or LIVE_MODE) != self.execution_mode:
+            self._save(state="BLOCKED", reason="execution_mode_reactivation_required")
             return False
         if self._thread is not None and self._thread.is_alive():
             return True
@@ -294,10 +312,26 @@ class AutoPaperWorker:
         )
         return {"market_id": self.market_id, "state": state, "reason": reason}
 
+    def _position_mode_blocker(self, account_id: int) -> str | None:
+        if self.engine.spec.session is None:
+            return None
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT d.order_id FROM auto_paper_trades t LEFT JOIN delayed_equity_executions d "
+                "ON d.order_id=t.entry_order_id WHERE t.account_id=? AND t.status='open'",
+                (account_id,),
+            )
+            expected_delayed = self.execution_mode != LIVE_MODE
+            if any((row[0] is not None) != expected_delayed for row in rows):
+                return "open_position_execution_mode_mismatch"
+        return None
+
     def _run_cycle(self) -> dict:
         row = self._row()
         if not row or not row["enabled"] or row["account_id"] is None:
             return {"market_id": self.market_id, "state": "STOPPED", "reason": "not_activated"}
+        if (row["execution_mode"] or LIVE_MODE) != self.execution_mode:
+            return self._finish("BLOCKED", "execution_mode_reactivation_required")
         account_id = row["account_id"]
         try:
             account = self.ledger.get_account(account_id)
@@ -312,6 +346,8 @@ class AutoPaperWorker:
         if blocker:
             self.event("no_trade", {"reason": blocker}, None, account_id)
             return self._finish("BLOCKED", blocker)
+        if mode_blocker := self._position_mode_blocker(account_id):
+            return self._finish("BLOCKED", mode_blocker)
         problems = reconcile(self.db, account_id)
         if problems:
             self.event("reconciliation", {"problems": problems}, None, account_id)
@@ -370,6 +406,7 @@ class AutoPaperWorker:
         return {
             "market_id": self.market_id,
             "strategy": self.automation.strategy_id,
+            "execution_mode": self.execution_mode,
             "enabled": bool(row.get("enabled")),
             "thread_alive": self.running,
             "account_id": row.get("account_id"),
@@ -579,7 +616,15 @@ class QuoteDrivenAutomation:
                 continue
             last_price_at = max(filter(None, (last_price_at, probe.observed_at)))
             account = worker.ledger.get_account(account_id)
-            qty = self._size(account, limits, sig, probe)
+            qty = size_position(
+                self.engine,
+                account,
+                limits,
+                sig,
+                probe.price,
+                probe.available_quantity,
+                self._max_entry,
+            )
             if qty < self.engine.spec.min_quantity:
                 outcomes.append(SymbolOutcome(symbol, "HOLD", "position_size_below_minimum"))
                 continue
@@ -648,29 +693,38 @@ class QuoteDrivenAutomation:
         state, reason = _aggregate(outcomes, "no_symbols")
         return CycleReport(state, reason, outcomes, last_price_at, last_signal, last_signal_at)
 
-    def _size(self, account: dict, limits: Any, sig: Signal, quote: ExecutionQuote) -> Decimal:
-        """Risk-sized: a stop-out loses at most RISK_PER_TRADE of equity (plus costs)."""
-        equity = Decimal(account["equity"])
-        fee_rate = Decimal(account["fee_bps"]) / Decimal(10000)
-        if equity <= 0:
-            return Decimal(0)
-        notional = equity * RISK_PER_TRADE / sig.stop_pct
-        leverage = sig.leverage
-        if self.engine.spec.max_leverage > 1:
-            from alodbe.markets.binance_trend import safe_leverage
 
-            # The stop must trigger well before an isolated-margin liquidation would.
-            leverage = safe_leverage(sig.stop_pct, min(leverage, self.engine.spec.max_leverage))
-            if leverage < 1:
-                return Decimal(0)
-        notional = min(notional, equity * leverage, limits.max_order_notional)
-        if self._max_entry is not None:
-            notional = min(notional, self._max_entry)
-        if self.engine.spec.max_leverage <= 1:  # spot: cash only
-            notional = min(notional, Decimal(account["cash"]) / (1 + fee_rate))
-        qty = notional / (quote.price * (1 + fee_rate))
-        qty = min(qty, quote.available_quantity)
-        return _floor(qty, self.engine.spec.quantity_step)
+def size_position(
+    engine: MarketEngine,
+    account: dict,
+    limits: Any,
+    sig: Signal,
+    price: Decimal,
+    available_quantity: Decimal,
+    max_entry: Decimal | None = None,
+) -> Decimal:
+    """Risk-sized: a stop-out loses at most RISK_PER_TRADE of equity (plus costs)."""
+    equity = Decimal(account["equity"])
+    fee_rate = Decimal(account["fee_bps"]) / Decimal(10000)
+    if equity <= 0:
+        return Decimal(0)
+    notional = equity * RISK_PER_TRADE / sig.stop_pct
+    leverage = sig.leverage
+    if engine.spec.max_leverage > 1:
+        from alodbe.markets.binance_trend import safe_leverage
+
+        # The stop must trigger well before an isolated-margin liquidation would.
+        leverage = safe_leverage(sig.stop_pct, min(leverage, engine.spec.max_leverage))
+        if leverage < 1:
+            return Decimal(0)
+    notional = min(notional, equity * leverage, limits.max_order_notional)
+    if max_entry is not None:
+        notional = min(notional, max_entry)
+    if engine.spec.max_leverage <= 1:  # spot: cash only
+        notional = min(notional, Decimal(account["cash"]) / (1 + fee_rate))
+    qty = notional / (price * (1 + fee_rate))
+    qty = min(qty, available_quantity)
+    return _floor(qty, engine.spec.quantity_step)
 
 
 __all__ = [

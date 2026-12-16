@@ -203,6 +203,7 @@ def paper_fills(
     before_at: Annotated[str | None, Query(max_length=50)] = None,
     before_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    execution_mode: Literal["LIVE_QUOTE_PAPER", "DELAYED_AUTO_PAPER"] | None = None,
 ) -> dict:
     """Bounded account-level history from the existing paper ledger."""
     if (before_at is None) != (before_id is None):
@@ -215,14 +216,23 @@ def paper_fills(
         if account is None:
             raise HTTPException(status_code=404, detail="unknown_paper_account")
         query = (
-            "SELECT id, symbol, side, quantity, price, fee, realized_pnl, "
-            "price_source, filled_at FROM paper_fills WHERE account_id=?"
+            "SELECT f.id,f.symbol,f.side,f.quantity,f.price,f.fee,f.realized_pnl,"
+            "f.price_source,f.filled_at,CASE WHEN d.order_id IS NULL THEN 'LIVE_QUOTE_PAPER' "
+            "ELSE 'DELAYED_AUTO_PAPER' END AS execution_mode,"
+            "d.price_type,d.signal_at,d.closed_at,d.observed_at,d.available_at,d.received_at,"
+            "d.simulated_at,d.observed_price,d.slippage_bps,d.source_id,d.permission_ref "
+            "FROM paper_fills f LEFT JOIN delayed_equity_executions d ON d.order_id=f.order_id "
+            "WHERE f.account_id=?"
         )
         params: list[int | str] = [account_id]
+        if execution_mode == "LIVE_QUOTE_PAPER":
+            query += " AND d.order_id IS NULL"
+        elif execution_mode == "DELAYED_AUTO_PAPER":
+            query += " AND d.order_id IS NOT NULL"
         if before_at is not None and before_id is not None:
-            query += " AND (filled_at,id) < (?,?)"
+            query += " AND (f.filled_at,f.id) < (?,?)"
             params.extend([before_at, before_id])
-        query += " ORDER BY filled_at DESC, id DESC LIMIT ?"
+        query += " ORDER BY f.filled_at DESC, f.id DESC LIMIT ?"
         rows = conn.execute(query, [*params, limit + 1]).fetchall()
     fills = [dict(row) for row in rows[:limit]]
     last = fills[-1] if len(rows) > limit else None

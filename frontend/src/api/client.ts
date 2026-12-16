@@ -102,6 +102,18 @@ export const api = {
   equityResearch: (market: string, params: Record<string, string>) =>
     request<EquityResearch>(`/api/markets/${encodeURIComponent(market)}/equity-research?${new URLSearchParams(params)}`),
   autoWorker: (market: string) => request<AutoWorkerDetail>(`/api/auto-paper/${encodeURIComponent(market)}`),
+  activateAuto: (market: string, body: { account_id: number; confirmation: string; note: string }) =>
+    request<AutoWorkerDetail["status"]>(`/api/auto-paper/${encodeURIComponent(market)}/activate`, {
+      method: "POST", body: JSON.stringify(body),
+    }),
+  startAuto: (market: string) => request<AutoWorkerDetail["status"]>(
+    `/api/auto-paper/${encodeURIComponent(market)}/start`, { method: "POST" },
+  ),
+  stopAuto: (market: string) => request<AutoWorkerDetail["status"]>(
+    `/api/auto-paper/${encodeURIComponent(market)}/stop`, {
+      method: "POST", body: JSON.stringify({ note: "Terminalden durduruldu." }),
+    },
+  ),
   market: (market: string) => request<Market>(`/api/markets/${encodeURIComponent(market)}`),
   instruments: (market: string, q: string, after = "", signal?: AbortSignal) =>
     request<InstrumentPage>(`/api/data/instruments?${new URLSearchParams({ market_id: market, q, after })}`, { signal }),

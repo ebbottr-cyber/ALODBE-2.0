@@ -55,7 +55,7 @@ def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
     _legacy_db(path, upto=5)
     db = Database(path)
     db.initialize()
-    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 14
+    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 15
     with db.connection() as conn:
         assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == "9000"
         pos = conn.execute("SELECT * FROM paper_positions").fetchone()
@@ -70,6 +70,8 @@ def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
             "paper_equity_marks",
             "equity_sync_state",
             "equity_sync_source_pause",
+            "delayed_equity_intents",
+            "delayed_equity_executions",
         ):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

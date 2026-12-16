@@ -18,6 +18,11 @@ export const MARKET_TITLES: Record<string, string> = {
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
 
+function executionLabel(mode: string | undefined) {
+  return mode === "DELAYED_AUTO_PAPER" ? "Gecikmeli Paper" : "Canlı kotasyonlu Paper";
+}
+
+
 function fmt(value: string | null | undefined) {
   if (value === null || value === undefined || value === "") return "—";
   const n = Number(value);
@@ -42,6 +47,10 @@ export function MarketScreen({ marketId, instrument }: {
   const [timeframe, setTimeframe] = useState(instrument?.timeframe ?? "1d");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [controlBusy, setControlBusy] = useState(false);
+  const [selectedAccount, setSelectedAccount] = useState("");
+  const [activationNote, setActivationNote] = useState("");
+  const [approved, setApproved] = useState(false);
 
   const mine = (accounts.data ?? []).filter((a) => a.market_id === marketId);
   const localSources = (sources.data ?? []).filter((s) => s.markets.includes(marketId) && !s.requires_network);
@@ -49,6 +58,41 @@ export function MarketScreen({ marketId, instrument }: {
   const trades = detail.data?.trades ?? [];
   const limits = risk.data?.limits?.[marketId];
   const lastReplay = (replays.data ?? []).find((r) => r.status === "completed");
+
+  const effectiveAccount = Number(selectedAccount) || status?.account_id || mine[0]?.id;
+  const blocker = detail.data?.blocker ??
+    (status?.state === "BLOCKED" ? status.reason : null);
+  const reactivation = blocker === "execution_mode_reactivation_required";
+  const needsActivation = !status?.enabled || reactivation;
+
+  async function control(action: "start" | "stop") {
+    setControlBusy(true);
+    setMessage(null);
+    try {
+      if (action === "stop") {
+        await api.stopAuto(marketId);
+        setApproved(false);
+      } else {
+        if (needsActivation && effectiveAccount) {
+          const prefix = status?.execution_mode === "DELAYED_AUTO_PAPER" ? "DELAYED AUTO PAPER" : "AUTO PAPER";
+          await api.activateAuto(marketId, {
+            account_id: effectiveAccount,
+            confirmation: `${prefix} ${marketId} ${effectiveAccount}`,
+            note: activationNote.trim(),
+          });
+          setApproved(false);
+          setActivationNote("");
+        }
+        await api.startAuto(marketId);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.replace(/^activation_blocked:/, "") : "";
+      setMessage(BLOCKER_LABELS[reason] ?? "Auto Paper işlemi tamamlanamadı.");
+    } finally {
+      setControlBusy(false);
+      detail.reload();
+    }
+  }
 
   async function loadPositions(accountId: number) {
     try {
@@ -86,10 +130,9 @@ export function MarketScreen({ marketId, instrument }: {
     <section className="market-screen" aria-label={`${MARKET_TITLES[marketId]} ekranı`}>
       <div className="terminal-heading">
         <div>
-          <p className="eyebrow">LIVE PAPER · gerçek emir kapalı</p>
+          <p className="eyebrow">Paper terminali · Gerçek emir kapalı</p>
           <h2>{MARKET_TITLES[marketId]}</h2>
         </div>
-        <span className="badge muted">Auto Paper · Salt okunur</span>
       </div>
       {message && <p role="alert" className="error">{message}</p>}
       <div className="grid">
@@ -99,7 +142,8 @@ export function MarketScreen({ marketId, instrument }: {
           {status ? (
             <dl className="kv">
               <dt>Durum</dt><dd><Badge value={AUTO_STATE_LABELS[status.state] ?? status.state} /></dd>
-              <dt>Engel</dt><dd>{detail.data?.blocker ? BLOCKER_LABELS[detail.data.blocker] ?? detail.data.blocker : "—"}</dd>
+              <dt>Engel</dt><dd>{blocker ? BLOCKER_LABELS[blocker] ?? "Motor koşulları karşılanmadı" : "—"}</dd>
+              <dt>İşlem modu</dt><dd>{executionLabel(status.execution_mode)}</dd>
               <dt>Strateji</dt><dd>{status.strategy}</dd>
               <dt>Model</dt><dd>{typeof status.ai_model === "string" ? status.ai_model : JSON.stringify(status.ai_model ?? "—")}</dd>
               <dt>Son fiyat</dt><dd>{status.last_price_at ? new Date(status.last_price_at).toLocaleString("tr-TR") : "—"}</dd>
@@ -124,12 +168,40 @@ export function MarketScreen({ marketId, instrument }: {
           <h3>Veri kaynağı</h3>
           <p className="hint">
             {EQUITIES.includes(marketId)
-              ? "Canlı paper yalnızca izinli, zaman damgalı bid/ask akışıyla çalışır; yoksa BLOCKED. Geçmiş veri yalnız grafik ve replay içindir."
+              ? status?.execution_mode === "DELAYED_AUTO_PAPER"
+                ? "İzinli 5 dakikalık kapanış gözlemi. Dolumda 10 baz puan kayma ve hesabın komisyonu uygulanır."
+                : "Canlı kotasyonlu Paper, izinli ve zaman damgalı alış ve satış akışı kullanır."
               : "Kaynak onayı ve tazelik durumu Veri Kaynakları sayfasındadır."}
           </p>
           <ul>{localSources.map((s) => <li key={s.id}>{s.id} — <Badge value={s.state} /></li>)}</ul>
         </article>
       </div>
+
+      <article className="card">
+        <h3>Auto Paper denetimi</h3>
+        {needsActivation && mine.length > 0 && <div className="form-row">
+          <label>Paper hesabı
+            <select value={effectiveAccount ?? ""} onChange={(event) => {
+              setSelectedAccount(event.target.value);
+              setApproved(false);
+            }}>
+              {mine.map(account => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}
+            </select>
+          </label>
+          <label>Operatör notu
+            <input value={activationNote} onChange={(event) => setActivationNote(event.target.value)} maxLength={500} />
+          </label>
+          <label><input type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} /> Bu hesapta otomatik Paper işlemlerini onaylıyorum</label>
+        </div>}
+        {!effectiveAccount && <p className="hint">Bu piyasada kullanılabilir bir Paper hesabı bulunamadı.</p>}
+        <div className="button-row">
+          <button disabled={controlBusy || !status || Boolean(status.thread_alive) || !effectiveAccount ||
+            Boolean(blocker && !reactivation) || (needsActivation && (!approved || !activationNote.trim()))}
+            onClick={() => void control("start")}>Başlat</button>
+          <button className="secondary-button" disabled={controlBusy || !status?.enabled}
+            onClick={() => void control("stop")}>Durdur</button>
+        </div>
+      </article>
 
       <article className="card">
         <h3>Hesaplar ve pozisyonlar</h3>
@@ -164,11 +236,11 @@ export function MarketScreen({ marketId, instrument }: {
             </select>
           </label>
           <label>Sembol <input disabled={busy} value={symbol} onChange={(e) => setSymbol(e.target.value)} maxLength={200} /></label>
-          {instrument && <label>Zaman dilimi
+          <label>Zaman dilimi
             <select disabled={busy} value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>
-              <option value={instrument.timeframe}>{instrument.timeframe}</option>
+              {[...new Set(["5m", "1h", "1d", instrument?.timeframe ?? "1d"])].map(frame => <option key={frame} value={frame}>{frame}</option>)}
             </select>
-          </label>}
+          </label>
           <button disabled={busy || !symbol.trim() || localSources.length === 0} onClick={loadChart}>
             {busy ? "Yükleniyor…" : "Grafiği yükle"}
           </button>
@@ -185,13 +257,13 @@ export function MarketScreen({ marketId, instrument }: {
       </article>
 
       <article className="card">
-        <h3>İşlem geçmişi (LIVE PAPER)</h3>
+        <h3>Otomatik Paper işlemleri</h3>
         {trades.length === 0 ? <p className="hint">Henüz otomatik paper işlemi yok.</p> : (
           <div className="scroll"><table>
-            <thead><tr><th>Sembol</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Neden</th><th>Net K/Z</th></tr></thead>
+            <thead><tr><th>Sembol</th><th>İşlem modu</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Neden</th><th>Net K/Z</th></tr></thead>
             <tbody>
               {trades.slice(0, 20).map((t) => (
-                <tr key={t.id}><td>{t.symbol}</td><td>{t.direction}</td><td>{fmt(t.entry_price)}</td><td>{fmt(t.exit_price)}</td><td>{t.exit_reason ?? "açık"}</td><td>{fmt(t.net_pnl)}</td></tr>
+                <tr key={t.id}><td>{t.symbol}</td><td>{executionLabel(t.execution_mode)}</td><td>{t.direction}</td><td>{fmt(t.entry_price)}</td><td>{fmt(t.exit_price)}</td><td>{t.exit_reason ?? "açık"}</td><td>{fmt(t.net_pnl)}</td></tr>
               ))}
             </tbody>
           </table></div>

@@ -251,6 +251,7 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         data_dir=settings.data_dir,
         universe=settings.auto_paper_universe,
         quote_feed_markets=settings.quote_feed_markets,
+        delayed_equity_feeds=settings.delayed_equity_feeds,
         binance_quotes=binance_quotes,
         binance_funding=BinanceFundingHistory() if binance_quotes is not None else None,
         etre_signal_file=settings.etre_signal_file,

@@ -85,6 +85,8 @@ def evaluate(bars, symbol: str, leverage: Decimal) -> Signal:
         stop_pct=stop.quantize(Decimal("0.0001")),
         take_pct=(2 * stop).quantize(Decimal("0.0001")),
         leverage=max(lev, Decimal(1)),
+        trail_pct=stop.quantize(Decimal("0.0001")) if direction != "flat" else None,
+        score=((fast - slow) / last).quantize(Decimal("0.000001")),
     )
 
 

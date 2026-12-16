@@ -162,9 +162,9 @@ def test_equity_market_full_auto_paper_cycle(settings, market_id):
         worker = services.auto.get(market_id)
         # 1-2: without a source the market is honestly BLOCKED.
         assert worker.automation.blockers() == ["execution_quote_source_not_configured"]
-        account_id = _activate(services, market_id, "100000", "10")
         quotes = FixtureQuotes(market_id, clock)
         worker.automation.provider = quotes
+        account_id = _activate(services, market_id, "100000", "10")
         quotes.set(symbol, "130.00", "130.10")
         _start_and_wait(worker)  # 2/4/5/6: scheduler thread: signal -> risk -> paper order
         positions = services.ledger.positions(account_id)
@@ -280,12 +280,12 @@ def test_binance_full_auto_paper_cycle_with_short_leverage_and_funding(settings,
                 max_market_exposure=D(10000),
             ),
         )
-        account_id = _activate(services, "binance_futures", "10000", "4")
         quotes = FixtureQuotes("binance_futures", clock)
         funding = FixtureFunding()
         worker.automation.provider = quotes
         worker.automation._funding = funding
         _etre_file(signal_file, clock, signal_at=signal_at)
+        account_id = _activate(services, "binance_futures", "10000", "4")
         quotes.set("BTCUSDT", "50000", "50001")
         assert worker.automation.blockers() == []
         _start_and_wait(worker)
@@ -413,9 +413,9 @@ def test_bealod_full_auto_paper_cycle(settings):
     try:
         worker = services.auto.get("bealod_solana")
         assert worker.automation.blockers() == ["bealod_size_quote_provider_not_configured"]
-        account_id = _activate(services, "bealod_solana", "1000", "30")
         provider = FixtureSized(clock)
         worker.automation.set_provider(provider)
+        account_id = _activate(services, "bealod_solana", "1000", "30")
         _bealod_samples(services, clock.now())
         assert services.bealod_shadow.status()["watches"][0]["decision"]["state"] == "LONG_BIAS"
         _start_and_wait(worker)
@@ -473,9 +473,9 @@ def test_bealod_worker_cannot_open_a_sixth_global_position(settings):
         for mint in MINTS[:5]:
             r = services.ledger._record_order(other["id"], engine, _order(mint, price="1"))
             assert r.status == "filled"
-        account_id = _activate(services, "bealod_solana", "1000", "30")
         worker = services.auto.get("bealod_solana")
         worker.automation.set_provider(FixtureSized(clock))
+        account_id = _activate(services, "bealod_solana", "1000", "30")
         _bealod_samples(services, clock.now())
         worker.run_cycle()
         assert services.ledger.positions(account_id) == []
@@ -491,11 +491,11 @@ def nasdaq_auto(settings):
     clock = FixedClock(SESSION_NOW["nasdaq"])
     _write_bars(settings, "nasdaq", "AAPL", date(2026, 12, 14))
     services = build_services(replace(settings, auto_paper_universe=("nasdaq=AAPL",)), clock=clock)
-    account_id = _activate(services, "nasdaq", "100000", "10")
     worker = services.auto.get("nasdaq")
     quotes = FixtureQuotes("nasdaq", clock)
     quotes.set("AAPL", "130.00", "130.10")
     worker.automation.provider = quotes
+    account_id = _activate(services, "nasdaq", "100000", "10")
     yield services, worker, quotes, clock, account_id
     services.close()
 
@@ -619,14 +619,47 @@ def test_auto_paper_api_requires_auth_and_exact_confirmation(client, services):
             "note": "operator approved paper only",
         },
     )
-    assert ok.status_code == 200 and ok.json()["real_orders_allowed"] is False
+    # Correct phrase, but the market has no verified quote source: activation refused.
+    assert ok.status_code == 409
+    assert ok.json()["detail"] == "activation_blocked:execution_quote_source_not_configured"
     detail = client.get("/api/auto-paper/nasdaq").json()
-    assert detail["status"]["enabled"] is True
+    assert detail["status"]["enabled"] is False
     assert detail["blocker"] == "execution_quote_source_not_configured"
-    # Without a quote source, a cycle is BLOCKED and places nothing.
+    # A refused market runs no cycle and places nothing.
     cycle = client.post("/api/auto-paper/nasdaq/cycle").json()
-    assert cycle["cycle"]["state"] == "BLOCKED"
+    assert cycle["cycle"]["state"] == "STOPPED" and cycle["cycle"]["reason"] == "not_activated"
+    assert services.ledger.orders(account["id"]) == []
     assert client.get("/api/academy/feedback").json()["feedback_count"] == 0
     market = {m["id"]: m for m in client.get("/api/dashboard").json()["markets"]}["nasdaq"]
-    assert market["auto_paper"] == "BLOCKED" and market["auto_account"]["id"] == account["id"]
+    assert market["auto_paper"] == "BLOCKED" and market["auto_account"] is None
     assert client.post("/api/auto-paper/nasdaq/stop", json={}).json()["state"] == "STOPPED"
+
+
+def test_trailing_stop_only_tightens_and_records_excursion(nasdaq_auto):
+    services, worker, quotes, clock, account_id = nasdaq_auto
+    worker.run_cycle()
+    trade = _trade(services, account_id)
+    entry = D(trade["entry_price"])
+    assert trade["trail_pct"] == "0.06" and trade["initial_stop_price"] == trade["stop_price"]
+    assert trade["signal_score"] is not None and D(trade["risk_pct"]) > 0
+    for bid, expected_stop in (("140.00", D("131.6")), ("138.00", D("131.6"))):
+        clock.set(clock.now() + timedelta(seconds=30))
+        quotes.set("AAPL", bid, str(D(bid) + D("0.10")))
+        worker.run_cycle()
+        trade = _trade(services, account_id)
+        assert (
+            trade["status"] == "open" and D(trade["stop_price"]) == expected_stop
+        )  # never loosens
+    clock.set(clock.now() + timedelta(seconds=30))
+    quotes.set("AAPL", "131.00", "131.10")  # under the trailed stop, above the entry
+    worker.run_cycle()
+    trade = _trade(services, account_id)
+    assert trade["status"] == "closed" and trade["exit_reason"] == "TRAILING_STOP"
+    assert D(trade["exit_price"]) > entry
+    with services.db.connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM academy_feedback WHERE trade_id=?", (trade["id"],)
+        ).fetchone()
+    assert D(row["mfe_pct"]) == ((D("140.00") - entry) / entry * 100).quantize(D("0.0001"))
+    assert D(row["mae_pct"]) <= 0
+    assert row["entry_reason"].startswith("SMA20_ABOVE_SMA50") and row["signal_score"] is not None

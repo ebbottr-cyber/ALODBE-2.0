@@ -36,6 +36,10 @@ class Signal:
     leverage: Decimal = Decimal(1)
     warmup: bool = False
     stale: bool = False
+    #: Trailing distance as a fraction of the best price; None keeps a fixed stop.
+    trail_pct: Decimal | None = None
+    #: Strength of the signal in the strategy's own units (recorded, not traded on).
+    score: Decimal | None = None
 
 
 class SignalSource(Protocol):
@@ -199,6 +203,8 @@ class EquitySmaSignals:
             f"{reason}:{adapter_id}",
             tail[-1].open_time.astimezone(UTC),
             regime=regime,
+            trail_pct=Decimal("0.06") if direction == "long" else None,
+            score=((sma_fast - sma_slow) / sma_slow).quantize(Decimal("0.000001")),
         )
 
 

@@ -815,8 +815,13 @@ def database_fingerprint(path: Path) -> dict:
             digest = hashlib.sha256()
             rows = 0
             quoted = '"' + name.replace('"', '""') + '"'
-            for row in conn.execute(f"SELECT * FROM {quoted} ORDER BY 1"):  # noqa: S608
-                digest.update(repr(tuple(row)).encode("utf-8"))
+            cursor = conn.execute(f"SELECT * FROM {quoted} ORDER BY 1")  # noqa: S608
+            names_ = [d[0] for d in cursor.description]
+            for row in cursor:
+                # Column name + value, NULLs left out: a migration that only adds
+                # (NULL-filled) columns keeps every existing row's digest.
+                pairs = tuple((n, v) for n, v in zip(names_, row, strict=True) if v is not None)
+                digest.update(repr(pairs).encode("utf-8"))
                 rows += 1
             tables[name] = {"rows": rows, "sha256": digest.hexdigest()}
         version = conn.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]

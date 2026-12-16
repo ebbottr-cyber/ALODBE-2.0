@@ -40,8 +40,9 @@ def record_feedback(conn: sqlite3.Connection, trade_id: int, recorded_at: str) -
     conn.execute(
         "INSERT OR IGNORE INTO academy_feedback(trade_id,market_id,account_id,strategy_id,"
         "model_id,symbol,direction,gross_pnl,fees,funding,net_pnl,return_pct,holding_seconds,"
-        "exit_reason,regime,signal_correct,fixture,recorded_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "exit_reason,regime,signal_correct,fixture,recorded_at,entry_reason,signal_score,"
+        "model_version,risk_pct,mfe_pct,mae_pct) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             trade_id,
             t["market_id"],
@@ -62,7 +63,32 @@ def record_feedback(conn: sqlite3.Connection, trade_id: int, recorded_at: str) -
             1 if gross > 0 else 0,
             1 if t["entry_reason"].startswith("fixture") or _is_fixture(conn, t) else 0,
             recorded_at,
+            t["entry_reason"],
+            t["signal_score"],
+            t["model_version"],
+            t["risk_pct"],
+            *_excursion(t, Decimal(t["exit_price"])),
         ),
+    )
+
+
+def _excursion(t: sqlite3.Row, exit_price: Decimal) -> tuple[str | None, str | None]:
+    """Maximum favourable / adverse move in percent of the entry price (exit included)."""
+    if t["best_price"] is None or t["worst_price"] is None:
+        return None, None
+    entry = Decimal(t["entry_price"])
+    long = t["direction"] == "long"
+    best, worst = Decimal(t["best_price"]), Decimal(t["worst_price"])
+    best, worst = (
+        (max(best, exit_price), min(worst, exit_price))
+        if long
+        else (min(best, exit_price), max(worst, exit_price))
+    )
+    sign = 1 if long else -1
+    q = Decimal("0.0001")
+    return (
+        str((sign * (best - entry) / entry * 100).quantize(q)),
+        str((sign * (worst - entry) / entry * 100).quantize(q)),
     )
 
 

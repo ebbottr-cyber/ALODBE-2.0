@@ -405,6 +405,26 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX bealod_candidates_status ON bealod_candidates(status, liquidity_usd)
         """,
     ),
+    (
+        10,
+        # V2.0.021/022: trailing stop, price excursion (MFE/MAE), signal score, model
+        # version and risk per trade; the same facts in the Academy feedback row.
+        """
+        ALTER TABLE auto_paper_trades ADD COLUMN trail_pct TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN initial_stop_price TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN best_price TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN worst_price TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN signal_score TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN model_version TEXT;
+        ALTER TABLE auto_paper_trades ADD COLUMN risk_pct TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN entry_reason TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN signal_score TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN model_version TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN risk_pct TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN mfe_pct TEXT;
+        ALTER TABLE academy_feedback ADD COLUMN mae_pct TEXT
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

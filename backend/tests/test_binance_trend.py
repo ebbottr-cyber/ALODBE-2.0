@@ -96,9 +96,9 @@ def test_trend_worker_opens_and_exits_on_signal_without_duplicates(trend_service
     bars = _series(start, _trend(220, "0.5", "50000"))
     klines = FakeKlines(bars)
     worker.automation.signals._source = klines
-    account_id = _activate(services, "binance_futures", "10000", "4")
     quotes = FixtureQuotes("binance_futures", clock)
     worker.automation.provider = quotes
+    account_id = _activate(services, "binance_futures", "10000", "4")
     quotes.set("BTCUSDT", "50109", "50110")
     assert worker.automation.blockers() == []
     worker.run_cycle()

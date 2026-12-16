@@ -25,7 +25,13 @@ from decimal import ROUND_DOWN, Decimal
 from typing import Any, Protocol
 
 from alodbe.auto.signals import Signal, SignalSource
-from alodbe.auto.trades import close_trade_hook, open_trade_hook, open_trades, reconcile
+from alodbe.auto.trades import (
+    close_trade_hook,
+    open_trade_hook,
+    open_trades,
+    reconcile,
+    track_excursion,
+)
 from alodbe.core.clock import Clock, utc_iso
 from alodbe.core.db import Database
 from alodbe.data.base import DataSourceError
@@ -91,6 +97,10 @@ class MarketAutomation(Protocol):
     def preflight(self) -> str | None: ...
 
     def cycle(self, worker: AutoPaperWorker, account_id: int) -> CycleReport: ...
+
+
+class ActivationBlocked(ValueError):
+    """The market failed a preflight check; nothing was activated."""
 
 
 def _aggregate(outcomes: list[SymbolOutcome], empty_reason: str) -> tuple[str, str]:
@@ -191,6 +201,15 @@ class AutoPaperWorker:
             raise ValueError("account_market_mismatch")
         if account["currency"] != self.engine.spec.quote_currency:
             raise ValueError("account_currency_mismatch")
+        # Only a market that passes its source, data and risk preflight can be activated;
+        # a blocked one stays STOPPED and names its blocker.
+        blocker = self.automation.preflight()
+        if blocker is None and self.risk.kill_switch_active():
+            blocker = "kill_switch_active"
+        if blocker is None and not self.risk.get_limits(self.market_id).trading_enabled:
+            blocker = "market_trading_disabled"
+        if blocker is not None:
+            raise ActivationBlocked(f"activation_blocked:{blocker}")
         now = utc_iso(self.clock.now())
         self._save(
             account_id=account_id,
@@ -433,7 +452,9 @@ class QuoteDrivenAutomation:
         long = trade["direction"] == "long"
         stop, take = Decimal(trade["stop_price"]), Decimal(trade["take_price"])
         if (long and price <= stop) or (not long and price >= stop):
-            return "STOP_LOSS"
+            initial = trade.get("initial_stop_price")
+            moved = initial is not None and Decimal(initial) != stop
+            return "TRAILING_STOP" if moved else "STOP_LOSS"
         if (long and price >= take) or (not long and price <= take):
             return "TAKE_PROFIT"
         if sig.direction == "flat" or (sig.direction == ("short" if long else "long")):
@@ -489,6 +510,7 @@ class QuoteDrivenAutomation:
                 continue
             last_price_at = max(filter(None, (last_price_at, q.observed_at)))
             worker.ledger.mark_position(self.engine, q)
+            trade = track_excursion(worker.db, trade, q.price)
             self._settle_funding(worker, account_id, trade)
             sig = self.signals.signal(symbol, now)
             reason = self._exit_reason(trade, q.price, sig)
@@ -579,6 +601,15 @@ class QuoteDrivenAutomation:
                         stop_price=stop,
                         take_price=take,
                         entry_reason=sig.reason,
+                        trail_pct=sig.trail_pct,
+                        signal_score=sig.score,
+                        model_version=None,  # no live model inference connected
+                        # Equity at risk if the initial stop fills (before costs).
+                        risk_pct=(
+                            qty * price * sig.stop_pct / Decimal(account["equity"]) * 100
+                        ).quantize(Decimal("0.0001"))
+                        if Decimal(account["equity"]) > 0
+                        else None,
                     ),
                 )
             except (DataSourceError, LedgerError, OrderValidationError, ValueError) as exc:
@@ -640,6 +671,7 @@ class QuoteDrivenAutomation:
 
 __all__ = [
     "STATES",
+    "ActivationBlocked",
     "AutoPaperWorker",
     "CycleReport",
     "MarketAutomation",

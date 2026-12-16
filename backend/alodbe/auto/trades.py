@@ -23,6 +23,10 @@ def open_trade_hook(
     stop_price: Decimal,
     take_price: Decimal,
     entry_reason: str,
+    trail_pct: Decimal | None = None,
+    signal_score: Decimal | None = None,
+    model_version: str | None = None,
+    risk_pct: Decimal | None = None,
 ) -> AfterFill:
     def hook(conn: sqlite3.Connection, fill: dict) -> None:
         if fill["previous_quantity"] != 0:
@@ -30,7 +34,9 @@ def open_trade_hook(
         conn.execute(
             "INSERT INTO auto_paper_trades(market_id,account_id,symbol,direction,strategy_id,"
             "model_id,regime,entry_order_id,entry_price,quantity,entry_fee,stop_price,"
-            "take_price,entry_reason,opened_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "take_price,entry_reason,opened_at,status,trail_pct,initial_stop_price,best_price,"
+            "worst_price,signal_score,model_version,risk_pct) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 fill["market_id"],
                 fill["account_id"],
@@ -48,10 +54,44 @@ def open_trade_hook(
                 entry_reason,
                 fill["filled_at"],
                 "open",
+                None if trail_pct is None else str(trail_pct),
+                str(stop_price),
+                str(fill["price"]),
+                str(fill["price"]),
+                None if signal_score is None else str(signal_score),
+                model_version,
+                None if risk_pct is None else str(risk_pct),
             ),
         )
 
     return hook
+
+
+def track_excursion(db: Database, trade: dict, price: Decimal) -> dict:
+    """Best/worst side-correct price since entry; a trailing stop only ever tightens.
+
+    Returns the trade with the persisted values. Trades opened before V2.0.021 (no
+    excursion columns) start tracking from the first managed price.
+    """
+    long = trade["direction"] == "long"
+    best = Decimal(trade["best_price"] or trade["entry_price"])
+    worst = Decimal(trade["worst_price"] or trade["entry_price"])
+    best, worst = (
+        (max(best, price), min(worst, price)) if long else (min(best, price), max(worst, price))
+    )
+    stop = Decimal(trade["stop_price"])
+    if trade.get("trail_pct"):
+        trail = Decimal(trade["trail_pct"])
+        candidate = best * (1 - trail) if long else best * (1 + trail)
+        if (long and candidate > stop) or (not long and candidate < stop):
+            stop = candidate
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE auto_paper_trades SET best_price=?,worst_price=?,stop_price=? "
+            "WHERE id=? AND status='open'",
+            (str(best), str(worst), str(stop), trade["id"]),
+        )
+    return {**trade, "best_price": str(best), "worst_price": str(worst), "stop_price": str(stop)}
 
 
 def close_trade_hook(trade_id: int, exit_reason: str) -> AfterFill:

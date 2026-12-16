@@ -55,7 +55,7 @@ def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
     _legacy_db(path, upto=5)
     db = Database(path)
     db.initialize()
-    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 13
+    assert db.health()["schema_version"] == MIGRATIONS[-1][0] == 14
     with db.connection() as conn:
         assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == "9000"
         pos = conn.execute("SELECT * FROM paper_positions").fetchone()
@@ -64,7 +64,13 @@ def test_v5_database_upgrades_to_latest_and_keeps_data(tmp_path):
         assert {"owner_instance", "owner_pid", "worker_pid", "heartbeat_at"} <= cols
         cols = {r[1] for r in conn.execute("PRAGMA table_info(paper_orders)")}
         assert "client_key" in cols
-        for table in ("auto_paper_workers", "academy_feedback", "paper_equity_marks"):
+        for table in (
+            "auto_paper_workers",
+            "academy_feedback",
+            "paper_equity_marks",
+            "equity_sync_state",
+            "equity_sync_source_pause",
+        ):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     db.initialize()  # idempotent

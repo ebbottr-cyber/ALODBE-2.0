@@ -50,6 +50,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
+            if svc.equity_sync is not None:
+                svc.equity_sync.start()
             svc.bealod_shadow.start()
             if svc.bealod_watchlist is not None and svc.settings.bealod_auto_scan:
                 svc.bealod_watchlist.start()

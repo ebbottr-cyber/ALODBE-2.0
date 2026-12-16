@@ -517,6 +517,28 @@ MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE academy_feedback ADD COLUMN exit_source TEXT
         """,
     ),
+    (
+        14,
+        """
+        CREATE TABLE equity_sync_state (
+            market_id TEXT NOT NULL,
+            instrument_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            job_sha256 TEXT NOT NULL,
+            next_session TEXT NOT NULL,
+            last_attempt_utc TEXT NOT NULL,
+            next_attempt_utc TEXT,
+            consecutive_errors INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            quality_json TEXT,
+            PRIMARY KEY (market_id, instrument_id, timeframe)
+        );
+        CREATE TABLE equity_sync_source_pause (
+            host TEXT PRIMARY KEY,
+            next_attempt_utc TEXT NOT NULL
+        )
+        """,
+    ),
 ]
 #: Highest schema this code knows. A newer database is refused, never downgraded.
 SCHEMA_VERSION = MIGRATIONS[-1][0]

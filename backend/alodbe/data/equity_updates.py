@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -68,6 +69,10 @@ class ImportResult:
 def read_update_csv(path: Path, series: EquitySeries) -> tuple[list[Candle], str]:
     with path.open("rb") as fh:
         raw = fh.read(MAX_IMPORT_BYTES + 1)
+    return decode_update_csv(raw, series)
+
+
+def decode_update_csv(raw: bytes, series: EquitySeries) -> tuple[list[Candle], str]:
     if len(raw) > MAX_IMPORT_BYTES:
         raise DataSourceError("equity_import_file_too_large")
     candles: list[Candle] = []
@@ -114,65 +119,78 @@ def import_update(
     if not quality.structurally_valid:
         raise DataSourceError("equity_import_quality_rejected")
 
-    new_rows = unchanged_rows = 0
     with db.transaction() if apply else db.connection() as conn:
         if not apply:
             conn.execute("PRAGMA query_only = ON")
             conn.execute("BEGIN")
-        existing = conn.execute(
-            "SELECT * FROM equity_history_series WHERE market_id=? AND instrument_id=? "
-            "AND timeframe=?",
-            (series.market_id, series.instrument_id, series.timeframe.value),
-        ).fetchone()
-        series_id = existing["id"] if existing is not None else None
-        if existing is not None:
-            if (
-                existing["source_id"],
-                existing["permission_ref"],
-                existing["price_basis"],
-            ) != (series.source_id, series.permission_ref, series.price_basis):
-                raise DataSourceError("equity_series_provenance_conflict")
-        elif apply:
-            result = conn.execute(
-                "INSERT INTO equity_history_series "
-                "(market_id,instrument_id,timeframe,source_id,permission_ref,price_basis) "
-                "VALUES(?,?,?,?,?,?)",
-                (
-                    series.market_id,
-                    series.instrument_id,
-                    series.timeframe.value,
-                    series.source_id,
-                    series.permission_ref,
-                    series.price_basis,
-                ),
-            )
-            series_id = result.lastrowid
-        for candle in candles:
-            stamp = _utc(candle.open_time)
-            values = tuple(getattr(candle, key) for key in BAR_FIELDS)
-            old = (
-                conn.execute(
-                    "SELECT open,high,low,close,volume FROM equity_history_bars "
-                    "WHERE series_id=? AND opened_utc=?",
-                    (series_id, stamp),
-                ).fetchone()
-                if series_id is not None
-                else None
-            )
-            if old is not None:
-                if tuple(Decimal(old[key]) for key in BAR_FIELDS) != values:
-                    raise DataSourceError("equity_history_conflict_no_overwrite")
-                unchanged_rows += 1
-                continue
-            new_rows += 1
-            if apply:
-                conn.execute(
-                    "INSERT INTO equity_history_bars "
-                    "(series_id,opened_utc,open,high,low,close,volume,source_sha256,ingested_utc) "
-                    "VALUES(?,?,?,?,?,?,?,?,?)",
-                    (series_id, stamp, *(str(v) for v in values), sha, _utc(now)),
-                )
+        new_rows, unchanged_rows = store_update_rows(conn, series, candles, sha, now, apply=apply)
     return ImportResult(apply, sha, new_rows, unchanged_rows, quality)
+
+
+def store_update_rows(
+    conn: sqlite3.Connection,
+    series: EquitySeries,
+    candles: list[Candle],
+    sha: str,
+    now: datetime,
+    *,
+    apply: bool,
+) -> tuple[int, int]:
+    """Store a validated batch inside its caller's transaction."""
+    new_rows = unchanged_rows = 0
+    existing = conn.execute(
+        "SELECT * FROM equity_history_series WHERE market_id=? AND instrument_id=? AND timeframe=?",
+        (series.market_id, series.instrument_id, series.timeframe.value),
+    ).fetchone()
+    series_id = existing["id"] if existing is not None else None
+    if existing is not None:
+        if (
+            existing["source_id"],
+            existing["permission_ref"],
+            existing["price_basis"],
+        ) != (series.source_id, series.permission_ref, series.price_basis):
+            raise DataSourceError("equity_series_provenance_conflict")
+    elif apply:
+        result = conn.execute(
+            "INSERT INTO equity_history_series "
+            "(market_id,instrument_id,timeframe,source_id,permission_ref,price_basis) "
+            "VALUES(?,?,?,?,?,?)",
+            (
+                series.market_id,
+                series.instrument_id,
+                series.timeframe.value,
+                series.source_id,
+                series.permission_ref,
+                series.price_basis,
+            ),
+        )
+        series_id = result.lastrowid
+    for candle in candles:
+        stamp = _utc(candle.open_time)
+        values = tuple(getattr(candle, key) for key in BAR_FIELDS)
+        old = (
+            conn.execute(
+                "SELECT open,high,low,close,volume FROM equity_history_bars "
+                "WHERE series_id=? AND opened_utc=?",
+                (series_id, stamp),
+            ).fetchone()
+            if series_id is not None
+            else None
+        )
+        if old is not None:
+            if tuple(Decimal(old[key]) for key in BAR_FIELDS) != values:
+                raise DataSourceError("equity_history_conflict_no_overwrite")
+            unchanged_rows += 1
+            continue
+        new_rows += 1
+        if apply:
+            conn.execute(
+                "INSERT INTO equity_history_bars "
+                "(series_id,opened_utc,open,high,low,close,volume,source_sha256,ingested_utc) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (series_id, stamp, *(str(v) for v in values), sha, _utc(now)),
+            )
+    return new_rows, unchanged_rows
 
 
 class EquityUpdatesAdapter(DataSourceAdapter):

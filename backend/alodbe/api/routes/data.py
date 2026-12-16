@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from alodbe.api.deps import get_services
 from alodbe.core.resources import ResearchBlocked
 from alodbe.data.base import Candle, DataSourceError, Timeframe
+from alodbe.data.equity_updates import EQUITY_MARKETS
 from alodbe.data.quality import assess_candles
 from alodbe.data.quotes import check_quote_source, validate_quote
 from alodbe.data.v131_archive import V131_MARKETS
@@ -35,6 +36,22 @@ def sources(services: Svc) -> list[dict]:
             }
         )
     return out
+
+
+@router.get("/equity-sync")
+def equity_sync(services: Svc) -> dict:
+    return {
+        market: (
+            services.equity_sync.status(market)
+            if services.equity_sync is not None
+            else {
+                "status": "BLOCKED",
+                "reason": services.equity_sync_blocker,
+                "execution_allowed": False,
+            }
+        )
+        for market in EQUITY_MARKETS
+    }
 
 
 def _binance_stream_status(services) -> dict:

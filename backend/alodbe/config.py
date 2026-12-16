@@ -53,6 +53,7 @@ class Settings:
     bealod_size_quotes_approved: bool = False
     #: Start workers the operator activated earlier when the app starts.
     auto_paper_autostart: bool = True
+    equity_sync_plan: Path | None = None
     office_health_port: int | None = None
     office_ca_file: Path | None = None
     office_read_token: str | None = field(default=None, repr=False)
@@ -82,6 +83,7 @@ class Settings:
         feeds = os.environ.get("ALODBE_QUOTE_FEED_MARKETS", "")
         universe = os.environ.get("ALODBE_AUTO_PAPER_UNIVERSE", "")
         bealod_watchlist = os.environ.get("ALODBE_BEALOD_WATCHLIST", "")
+        equity_sync_plan = os.environ.get("ALODBE_EQUITY_SYNC_PLAN")
         office_port = os.environ.get("ALODBE_OFFICE_HEALTH_PORT")
         office_ca = os.environ.get("ALODBE_OFFICE_CA_FILE")
         base = cls()
@@ -104,6 +106,7 @@ class Settings:
             auto_paper_universe=tuple(v.strip() for v in universe.split(";") if v.strip()),
             bealod_size_quotes_approved=_env_bool("ALODBE_BEALOD_SIZE_QUOTES_APPROVED", False),
             auto_paper_autostart=_env_bool("ALODBE_AUTO_PAPER_AUTOSTART", True),
+            equity_sync_plan=Path(equity_sync_plan) if equity_sync_plan else None,
             office_health_port=int(office_port) if office_port else None,
             office_ca_file=Path(office_ca) if office_ca else None,
             office_read_token=os.environ.get("ALODBE_OFFICE_READ_TOKEN"),

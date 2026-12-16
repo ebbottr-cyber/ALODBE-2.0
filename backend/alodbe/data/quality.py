@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -46,6 +46,8 @@ def assess_candles(
     timeframe: Timeframe,
     now: datetime,
     engine: MarketEngine | None = None,
+    *,
+    close_at: Callable[[datetime], datetime] | None = None,
 ) -> QualityReport:
     if now.utcoffset() is None:
         raise ValueError("quality_clock_must_be_timezone_aware")
@@ -78,7 +80,7 @@ def assess_candles(
         if stamp in seen:
             duplicates += 1
         seen.add(stamp)
-        if stamp > now - duration:
+        if (close_at(stamp) if close_at else stamp + duration) > now:
             unclosed += 1
         if previous is not None:
             delta = stamp - previous

@@ -23,6 +23,7 @@ from alodbe.data.binance_stream import BinanceBookStream
 from alodbe.data.binance_stream_transport import BinanceStreamTransport
 from alodbe.data.candles import BinanceKlines
 from alodbe.data.csv_adapter import CsvFileAdapter
+from alodbe.data.equity_sync import EquitySync, load_sync_plan
 from alodbe.data.equity_updates import EQUITY_MARKETS, EquityUpdatesAdapter
 from alodbe.data.history_catalog import CATALOG_FILENAME, V131Catalog
 from alodbe.data.jupiter_quotes import JupiterSizedQuotes
@@ -68,6 +69,8 @@ class Services:
     research_gate: ResearchGate
     office: DecisionSupportBridge
     auto: AutoPaperSupervisor
+    equity_sync: EquitySync | None = None
+    equity_sync_blocker: str = "equity_sync_permission_unverified"
     history_catalog: V131Catalog | None = None
     bealod_watchlist: BealodWatchlistService | None = None
     instance_lock: InstanceLock | None = None
@@ -78,6 +81,8 @@ class Services:
 
     def close(self) -> None:
         try:
+            if self.equity_sync is not None and not self.equity_sync.stop():
+                log.warning("equity history worker did not stop within 6s")
             self.auto.stop_all()
             if self.bealod_watchlist is not None:
                 self.bealod_watchlist.stop()
@@ -174,8 +179,19 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
     # Derived, ALODBE-owned index of the read-only snapshot; built in the background.
     history_catalog = V131Catalog(archive, settings.data_dir / "cache" / CATALOG_FILENAME)
     history_catalog.ensure(background=True)
+    archives = {}
     for market_id in MARKET_IDS:
-        data_sources.register(V131ArchiveAdapter(archive, market_id, history_catalog))
+        adapter = V131ArchiveAdapter(archive, market_id, history_catalog)
+        archives[market_id] = adapter
+        data_sources.register(adapter)
+    equity_sync = None
+    equity_sync_blocker = "equity_sync_permission_unverified"
+    if settings.equity_sync_plan is not None:
+        try:
+            feed, jobs = load_sync_plan(settings.equity_sync_plan)
+            equity_sync = EquitySync(db, clock, feed, jobs, archives, catalog=history_catalog)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            equity_sync_blocker = "equity_sync_plan_invalid_or_unapproved"
     for market_id in EQUITY_MARKETS:
         data_sources.register(EquityUpdatesAdapter(db, market_id))
     markets = MarketRegistry(data_sources)
@@ -267,6 +283,8 @@ def _build(settings, clock, integrations, gate, watches, solana, office, instanc
         research_gate=gate,
         office=office,
         auto=auto,
+        equity_sync=equity_sync,
+        equity_sync_blocker=equity_sync_blocker,
         history_catalog=history_catalog,
         bealod_watchlist=bealod_watchlist,
         instance_lock=instance_lock,

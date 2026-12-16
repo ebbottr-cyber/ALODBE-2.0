@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
@@ -65,12 +66,19 @@ function BealodObservation() {
 }
 
 export function MarketsPanel() {
+  const [selected, setSelected] = useState<string | null>(null);
   const { data, error } = useApi(api.markets, 60000);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p>Yükleniyor…</p>;
   return (
-    <section className="grid">
-      {data.map((m) => (
+    <section aria-label="Piyasa terminalleri">
+      <h2>Piyasa terminalleri</h2>
+      <nav className="market-status-strip" aria-label="Piyasa seçimi">
+        <button className="secondary-button" aria-pressed={selected === null} onClick={() => setSelected(null)}>Tüm piyasalar</button>
+        {data.map((m) => <button key={m.id} className="secondary-button" aria-pressed={selected === m.id} onClick={() => setSelected(m.id)}>{m.name}</button>)}
+      </nav>
+      <div className="grid">
+      {data.filter((m) => selected === null || m.id === selected).map((m) => (
         <article className="card" key={m.id} data-testid={`market-${m.id}`}>
           <h3>{m.name}</h3>
           <p>
@@ -90,6 +98,7 @@ export function MarketsPanel() {
           <ul className="notes">{m.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </article>
       ))}
+      </div>
     </section>
   );
 }

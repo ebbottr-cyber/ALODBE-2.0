@@ -1,5 +1,5 @@
 // The offline cache holds only the public shell and immutable, same-origin build assets.
-const CACHE = "alodbe-shell-v2.0.27-news-charts";
+const CACHE = "alodbe-shell-v2.0.27-market-news";
 const STATIC = ["/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-180.png",
   "/icons/icon-192.png", "/icons/icon-512.png"];
 const ASSET = /^\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/;

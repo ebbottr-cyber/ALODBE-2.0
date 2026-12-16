@@ -388,7 +388,7 @@ describe("App", () => {
   });
 });
 
-it("opens a market-scoped chart automatically in all six terminals", async () => {
+it("opens the chart and scoped news in all six terminals", async () => {
   window.history.replaceState(null, "", "/#/home");
   localStorage.clear();
   const labels = {
@@ -396,6 +396,8 @@ it("opens a market-scoped chart automatically in all six terminals", async () =>
     binance_futures: "Binance Futures USDM", bealod_solana: "BEALOD Solana",
   };
   const chartRequests: string[] = [];
+  const newsRegions = ["tr", "us", "us", "europe", "binance_usdm", "solana"];
+  const newsRequests: string[] = [];
   const response = (data: unknown) => new Response(JSON.stringify(data));
   vi.stubGlobal("fetch", vi.fn(async (raw: string) => {
     const url = new URL(raw, "http://localhost");
@@ -414,25 +416,27 @@ it("opens a market-scoped chart automatically in all six terminals", async () =>
         ], price_kind: "HISTORY",
       });
     }
-    if (url.pathname === "/api/research/news/feed") return response({
-      items: [{
-        title: "Duyuru testi", url: "https://www.tcmb.gov.tr/", publisher: "TCMB",
-        published_on: "2026-12-10", published_at: null, region: "tr",
-        event_kind: "rates", source_state: "ready",
-      }],
-      sources: [], observed_at: "2026-12-16T00:00:00Z",
-    });
+    if (url.pathname === "/api/research/news/feed") {
+      const region = url.searchParams.get("region") ?? "";
+      newsRequests.push(region);
+      return response({
+        items: [{
+          title: `Duyuru testi ${region}`, url: "https://example.invalid/", publisher: "Fixture",
+          published_on: "2026-12-10", published_at: null, region,
+          event_kind: "rates", source_state: "ready",
+        }],
+        sources: [], observed_at: "2026-12-16T00:00:00Z",
+      });
+    }
     return new Response(JSON.stringify({ detail: "test_no_data" }), { status: 404 });
   }));
   render(<App />);
   await login();
-  for (const [market, label] of Object.entries(labels)) {
+  for (const [index, [market, label]] of Object.entries(labels).entries()) {
     fireEvent.click(screen.getByRole("tab", { name: label }));
     expect(await screen.findByRole("img", { name: `FIX-${market} 1d` })).toBeInTheDocument();
-    if (market === "bist") {
-      expect(await screen.findByRole("link", { name: "Duyuru testi" })).toBeInTheDocument();
-      expect(screen.getByText(/Yayın saati verilmedi/)).toBeInTheDocument();
-    }
+    expect(await screen.findByRole("link", { name: `Duyuru testi ${newsRegions[index]}` })).toBeInTheDocument();
   }
+  expect(newsRequests).toEqual(newsRegions);
   expect(chartRequests).toEqual(Object.keys(labels).map(market => `FIX-${market}`));
 });

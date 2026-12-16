@@ -712,7 +712,7 @@ export interface AcademyFeedback {
     strategy_id: string; execution_mode: "REPLAY"; data_source: string }[];
 }
 
-export type NewsRegion = "tr" | "europe" | "us";
+export type NewsRegion = "tr" | "europe" | "us" | "binance_usdm" | "solana";
 export interface NewsFeed {
   observed_at: string;
   execution_allowed: false;

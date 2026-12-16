@@ -1,5 +1,6 @@
 """Bounded on-demand headline reads from first-party announcements."""
 
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
-Region = Literal["tr", "europe", "us"]
+Region = Literal["tr", "europe", "us", "binance_usdm", "solana"]
 MAX_BYTES = 512 * 1024
 MAX_AGE = timedelta(days=30)
 STALE_WINDOW = timedelta(hours=24)
@@ -42,6 +43,14 @@ SOURCES = (
     Source("ecb", "ECB", "europe", "https://www.ecb.europa.eu/rss/press.html"),
     Source("sec", "SEC", "us", "https://www.sec.gov/news/pressreleases.rss"),
     Source("bea", "BEA", "us", "https://apps.bea.gov/rss/rss.xml"),
+    Source(
+        "binance_usdm",
+        "Binance",
+        "binance_usdm",
+        "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query"
+        "?type=1&pageNo=1&pageSize=20&catalogId=48",
+    ),
+    Source("solana", "Solana", "solana", "https://solana.com/news/rss.xml"),
 )
 
 
@@ -109,6 +118,43 @@ def event_kind(title: str) -> str:
     return "announcement"
 
 
+def binance_entries(body: str) -> list[tuple[str, str, datetime]]:
+    payload = json.loads(body)
+    try:
+        catalogs = payload["data"]["catalogs"]
+        articles = next(row["articles"] for row in catalogs if row["catalogId"] == 48)
+        if payload["code"] != "000000" or not isinstance(articles, list):
+            raise ValueError("invalid_binance_news")
+    except (KeyError, TypeError, StopIteration) as exc:
+        raise ValueError("unknown_binance_news_format") from exc
+
+    entries = []
+    for article in articles[:20]:
+        if not isinstance(article, dict):
+            continue
+        title, code, stamp = (article.get(key) for key in ("title", "code", "releaseDate"))
+        if not isinstance(title, str) or not isinstance(code, str):
+            continue
+        lower = title.casefold()
+        if not (
+            ("futures" in lower or "perpetual" in lower)
+            and any(quote in lower for quote in ("usdⓢ", "usdt", "usdc", "usd-m"))
+            and "coin-m" not in lower
+            and re.fullmatch(r"[a-f0-9]{32}", code)
+            and type(stamp) is int
+            and 0 < stamp < 4_102_444_800_000
+        ):
+            continue
+        entries.append(
+            (
+                title,
+                f"https://www.binance.com/en/support/announcement/detail/{code}",
+                datetime.fromtimestamp(stamp / 1000, UTC),
+            )
+        )
+    return entries
+
+
 def parse(source: Source, raw: bytes, now: datetime) -> list[dict]:
     # Accept ASCII and UTF-8 feeds. Disallow DTDs with entities before XML parsing.
     body = raw.decode("utf-8-sig")
@@ -119,6 +165,8 @@ def parse(source: Source, raw: bytes, now: datetime) -> list[dict]:
         if not parser.rows:
             raise ValueError("unknown_tcmb_format")
         entries = parser.rows
+    elif source.id == "binance_usdm":
+        entries = binance_entries(body)
     else:
         if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", body, re.IGNORECASE):
             raise ValueError("disallowed_xml")
@@ -156,7 +204,9 @@ def parse(source: Source, raw: bytes, now: datetime) -> list[dict]:
                 if not timedelta(0) <= today - day <= MAX_AGE:
                     continue
             else:
-                stamp = parsedate_to_datetime(raw_date)
+                stamp = (
+                    raw_date if isinstance(raw_date, datetime) else parsedate_to_datetime(raw_date)
+                )
                 if stamp.utcoffset() is None or not timedelta(0) <= now - stamp <= MAX_AGE:
                     continue
                 day = stamp.astimezone(ISTANBUL).date()
@@ -218,7 +268,14 @@ class OfficialNews:
 
 def merge_news(local: dict, official: OfficialNews, now: datetime, region: Region | None) -> dict:
     sources, items = official.read(now, region)
-    regions = {"bist": "tr", "xetra": "europe", "nasdaq": "us", "nyse": "us"}
+    regions = {
+        "bist": "tr",
+        "xetra": "europe",
+        "nasdaq": "us",
+        "nyse": "us",
+        "binance_futures": "binance_usdm",
+        "bealod_solana": "solana",
+    }
     for item in local["items"]:
         impact = item.get("strategy_impact")
         item_region = regions.get(impact["market_id"]) if impact else None

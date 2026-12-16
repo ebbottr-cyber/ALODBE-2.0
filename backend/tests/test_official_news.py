@@ -85,3 +85,43 @@ def test_official_news_marks_last_success_stale_after_upstream_failure(clock, mo
     monkeypatch.setattr(official_news, "monotonic", lambda: base + 90_000)
     failure, rows = reader._read(source, now + timedelta(hours=25))
     assert failure["status"] == "unavailable" and rows == []
+
+
+def test_crypto_sources_are_scoped_and_usdm_keeps_the_publisher_timestamp(
+    client, clock, monkeypatch
+):
+    now = clock.now()
+    stamp = now - timedelta(hours=2)
+    requested = []
+
+    def download(url):
+        requested.append(url)
+        if "binance.com" in url:
+            articles = [
+                {
+                    "title": f"{market} Perpetual Contract",
+                    "code": f"{i:032x}",
+                    "releaseDate": int(stamp.timestamp() * 1000),
+                }
+                for i, market in enumerate(("USDⓈ-Margined", "COIN-M", "Unspecified"))
+            ]
+            return json.dumps(
+                {
+                    "code": "000000",
+                    "data": {"catalogs": [{"catalogId": 48, "articles": articles}]},
+                }
+            ).encode()
+        return f"""<rss><channel><item><title>Solana research update</title>
+        <link>https://solana.com/news/research</link><pubDate>{format_datetime(stamp)}</pubDate>
+        </item></channel></rss>""".encode()
+
+    monkeypatch.setattr(official_news, "download", download)
+    futures = client.get("/api/research/news/feed?region=binance_usdm").json()
+    assert [row["title"] for row in futures["items"]] == ["USDⓈ-Margined Perpetual Contract"]
+    assert futures["items"][0]["published_at"] == stamp.isoformat()
+    assert futures["items"][0]["url"].startswith("https://www.binance.com/")
+    assert len(requested) == 1
+    solana = client.get("/api/research/news/feed?region=solana").json()
+    assert [row["publisher"] for row in solana["items"]] == ["Solana"]
+    assert [row["region"] for row in solana["sources"]] == ["solana"]
+    assert len(requested) == 2

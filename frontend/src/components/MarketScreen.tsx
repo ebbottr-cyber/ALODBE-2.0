@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { InstrumentSelection, PaperPosition } from "../api/types";
+import type { InstrumentSelection, NewsRegion, PaperPosition } from "../api/types";
 import { MarketObservations } from "./MarketObservations";
 import { Badge } from "./Badge";
 import { EquityChart } from "./PriceChart";
@@ -16,6 +16,15 @@ export const MARKET_TITLES: Record<string, string> = {
   nasdaq: "NASDAQ",
   nyse: "NYSE",
   xetra: "XETRA",
+};
+
+const MARKET_NEWS: Record<string, { region: NewsRegion; label: string }> = {
+  bist: { region: "tr", label: "Türkiye duyuruları" },
+  nasdaq: { region: "us", label: "ABD piyasa duyuruları" },
+  nyse: { region: "us", label: "ABD piyasa duyuruları" },
+  xetra: { region: "europe", label: "Avrupa Merkez Bankası duyuruları" },
+  binance_futures: { region: "binance_usdm", label: "USD-M duyuruları" },
+  bealod_solana: { region: "solana", label: "Solana ekosistem haberleri" },
 };
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
@@ -39,6 +48,7 @@ export function MarketScreen({ marketId, instrument }: {
   const [positions, setPositions] = useState<Record<number, PaperPosition[]>>({});
   const [message, setMessage] = useState<string | null>(null);
 
+  const news = MARKET_NEWS[marketId];
   const mine = (accounts.data ?? []).filter((a) => a.market_id === marketId);
   const localSources = (sources.data ?? []).filter((s) => s.markets.includes(marketId) && !s.requires_network);
   const status = detail.data?.status;
@@ -66,9 +76,9 @@ export function MarketScreen({ marketId, instrument }: {
       </div>
       {message && <p role="alert" className="error">{message}</p>}
       <MarketPriceChart marketId={marketId} instrument={instrument} sources={localSources} trades={trades} />
-      {marketId === "bist" && <article className="card">
-        <div className="terminal-card-head"><h3>BIST · Türkiye duyuruları</h3><a href="#/news">Haber Merkezi</a></div>
-        <NewsFeedList key="bist-news" region="tr" compact />
+      {news && <article className="card">
+        <div className="terminal-card-head"><h3>{MARKET_TITLES[marketId]} · {news.label}</h3><a href="#/news">Haber Merkezi</a></div>
+        <NewsFeedList key={marketId} region={news.region} compact />
       </article>}
       <div className="grid">
         <article className="card">

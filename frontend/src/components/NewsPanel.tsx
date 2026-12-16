@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { NewsRegion } from "../api/types";
 import { useApi } from "../api/useApi";
 
-const REGIONS = { tr: "Türkiye", europe: "Avrupa", us: "ABD" } as const;
+const REGIONS = { tr: "Türkiye", europe: "Avrupa", us: "ABD", binance_usdm: "Binance USD-M", solana: "Solana" } as const;
 const EVENTS = {
   rates: "Faiz kararları",
   liquidity: "Likidite ve düzenleme",
@@ -17,9 +17,9 @@ export function NewsPanel() {
   return <section className="card">
     <div className="terminal-card-head">
       <h2>Haber Merkezi</h2>
-      <label>Bölge
+      <label>Haber akışı
         <select value={region ?? ""} onChange={(event) => setRegion((event.target.value || undefined) as NewsRegion | undefined)}>
-          <option value="">Tüm bölgeler</option>
+          <option value="">Tüm akışlar</option>
           {Object.entries(REGIONS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>

@@ -2,6 +2,28 @@ import { useState } from "react";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import { Badge } from "./Badge";
+import { AUTO_STATE_LABELS } from "./TerminalHome";
+
+function MarketPortfolio({ marketId }: { marketId: string }) {
+  const { data, error } = useApi(api.dashboard, 15000);
+  if (error) return <p className="error">Portföy: {error}</p>;
+  if (!data) return <p>Portföy yükleniyor…</p>;
+  const market = data.markets.find((m) => m.id === marketId);
+  if (!market) return <p>Motor kaydı bulunamadı.</p>;
+  const account = market.auto_account;
+  const money = (value: string) => `${Number.isFinite(Number(value)) ? Number(value).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"} ${account?.currency ?? ""}`;
+  return <section className="market-portfolio"><h3>Paper portföyü</h3><dl>
+    <dt>Motor</dt><dd>{AUTO_STATE_LABELS[market.auto_paper] ?? market.auto_paper}</dd>
+    <dt>Strateji</dt><dd>{market.strategy}</dd>
+    <dt>AI modeli</dt><dd>{market.ai_model.status === "MODEL_NOT_CONNECTED" ? "Bağlı değil" : "Çıkarım bağlı değil"}</dd>
+    <dt>Portföy değeri</dt><dd>{account ? money(account.equity) : "Hesap bağlı değil"}</dd>
+    <dt>Günlük K/Z</dt><dd>{account?.daily_pnl != null ? money(account.daily_pnl) : "Bilinmiyor"}</dd>
+    <dt>Toplam K/Z</dt><dd>{account ? money(account.total_pnl) : "—"}</dd>
+    <dt>Açık işlemler</dt><dd>{market.history.open_trades}</dd>
+    <dt>Kapanan işlemler</dt><dd>{market.history.closed_trades}</dd>
+    <dt>Akademi geri bildirimi</dt><dd>{market.academy_feedback_count}</dd>
+  </dl><p className="hint">Paper hesap verileri; canlı fiyat akışı değildir.</p></section>;
+}
 
 function EtreObservation() {
   const { data, error } = useApi(api.etreStatus, 5000);
@@ -93,6 +115,7 @@ export function MarketsPanel() {
             <dt>Açığa satış</dt><dd>{m.supports_short ? "Destekleniyor" : "Yok"}</dd>
             <dt>Maks. kaldıraç</dt><dd>{m.max_leverage}x</dd>
           </dl>
+          {selected === m.id && <MarketPortfolio marketId={m.id} />}
           {m.id === "binance_futures" && <EtreObservation />}
           {m.id === "bealod_solana" && <BealodObservation />}
           <ul className="notes">{m.notes.map((n) => <li key={n}>{n}</li>)}</ul>

@@ -57,3 +57,36 @@ def test_real_orders_are_off_everywhere(client):
     observations = client.get("/api/data/observations").json()
     assert all(v["execution_enabled"] is False for v in observations.values())
     assert observations["binance_futures"]["stream"] == {"state": "NOT_APPROVED"}
+
+
+def test_scoped_price_charts_in_all_six_markets(client, services):
+    for market in MARKETS:
+        directory = services.settings.data_dir / "csv" / market
+        directory.mkdir(parents=True, exist_ok=True)
+        symbol = market.upper()
+        (directory / f"{symbol}_1d.csv").write_text(
+            "open_time,open,high,low,close,volume\n"
+            "2026-12-10T00:00:00Z,10,12,9,11,40\n"
+            "2026-12-11T00:00:00Z,11,13,10,12,50\n"
+        )
+    for market in MARKETS:
+        response = client.get("/api/data/chart-series", params={"market_id": market})
+        assert response.status_code == 200
+        options = response.json()["items"]
+        assert options == [
+            {
+                "market_id": market,
+                "adapter_id": f"csv_{market}",
+                "symbol": market.upper(),
+                "timeframe": "1d",
+            }
+        ]
+        chart = client.get("/api/data/chart", params=options[0])
+        assert chart.json()["currency"] == CURRENCY[market]
+        assert [bar["c"] for bar in chart.json()["bars"]] == ["11", "12"]
+        assert chart.json()["execution_price_source"] is False
+    mismatch = client.get(
+        "/api/data/chart",
+        params={"market_id": "bist", "adapter_id": "csv_xetra", "symbol": "XETRA"},
+    )
+    assert mismatch.status_code == 422

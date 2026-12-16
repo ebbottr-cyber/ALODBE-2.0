@@ -387,3 +387,56 @@ describe("App", () => {
     expect(screen.getByText("entegre değil")).toBeInTheDocument();
   });
 });
+
+it("opens the chart and scoped news in all six terminals", async () => {
+  window.history.replaceState(null, "", "/#/home");
+  localStorage.clear();
+  const labels = {
+    bist: "BIST", nasdaq: "NASDAQ", nyse: "NYSE", xetra: "XETRA",
+    binance_futures: "Binance Futures USDM", bealod_solana: "BEALOD Solana",
+  };
+  const chartRequests: string[] = [];
+  const newsRegions = ["tr", "us", "us", "europe", "binance_usdm", "solana"];
+  const newsRequests: string[] = [];
+  const response = (data: unknown) => new Response(JSON.stringify(data));
+  vi.stubGlobal("fetch", vi.fn(async (raw: string) => {
+    const url = new URL(raw, "http://localhost");
+    const market = url.searchParams.get("market_id");
+    if (url.pathname === "/api/auth/verify") return new Response(null, { status: 204 });
+    if (url.pathname === "/api/data/chart-series") return response({
+      market_id: market, items: [{ market_id: market, adapter_id: `csv_${market}`, symbol: `FIX-${market}`, timeframe: "1d" }],
+    });
+    if (url.pathname === "/api/data/chart") {
+      chartRequests.push(url.searchParams.get("symbol") ?? "");
+      return response({
+        market_id: market, adapter_id: `csv_${market}`, symbol: `FIX-${market}`, timeframe: "1d",
+        bars: [
+          { t: "2026-12-10T00:00:00Z", o: "10", h: "12", l: "9", c: "11", v: "50" },
+          { t: "2026-12-11T00:00:00Z", o: "11", h: "13", l: "10", c: "12", v: "61" },
+        ], price_kind: "HISTORY",
+      });
+    }
+    if (url.pathname === "/api/research/news/feed") {
+      const region = url.searchParams.get("region") ?? "";
+      newsRequests.push(region);
+      return response({
+        items: [{
+          title: `Duyuru testi ${region}`, url: "https://example.invalid/", publisher: "Fixture",
+          published_on: "2026-12-10", published_at: null, region,
+          event_kind: "rates", source_state: "ready",
+        }],
+        sources: [], observed_at: "2026-12-16T00:00:00Z",
+      });
+    }
+    return new Response(JSON.stringify({ detail: "test_no_data" }), { status: 404 });
+  }));
+  render(<App />);
+  await login();
+  for (const [index, [market, label]] of Object.entries(labels).entries()) {
+    fireEvent.click(screen.getByRole("tab", { name: label }));
+    expect(await screen.findByRole("img", { name: `FIX-${market} 1d` })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: `Duyuru testi ${newsRegions[index]}` })).toBeInTheDocument();
+  }
+  expect(newsRequests).toEqual(newsRegions);
+  expect(chartRequests).toEqual(Object.keys(labels).map(market => `FIX-${market}`));
+});

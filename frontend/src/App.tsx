@@ -12,7 +12,7 @@ const panels = {
   equity: lazy(() => import("./components/EquityResearchPanel").then(m => ({ default: m.EquityResearchPanel }))),
   valuation: lazy(() => import("./components/ValuationPanel").then(m => ({ default: m.ValuationPanel }))),
   reports: lazy(() => import("./components/ReportsPanel").then(m => ({ default: m.ReportsPanel }))),
-  news: lazy(() => import("./components/ResearchPanels").then(m => ({ default: m.NewsPanel }))),
+  news: lazy(() => import("./components/NewsPanel").then(m => ({ default: m.NewsPanel }))),
   correlation: lazy(() => import("./components/ResearchPanels").then(m => ({ default: m.CrossAssetPanel }))),
   ai: lazy(() => import("./components/AIPanel").then(m => ({ default: m.AIPanel }))),
   models: lazy(() => import("./components/AIModelsPanel").then(m => ({ default: m.AIModelsPanel }))),

@@ -19,6 +19,37 @@ def _stamp(value: str) -> datetime:
     return stamp.astimezone(UTC)
 
 
+def _strategy_impact(item: dict, published: datetime, snapshot: datetime) -> dict | None:
+    impact = item.get("strategy_impact")
+    if not isinstance(impact, dict) or impact.get("market_id") not in (
+        "bist",
+        "nasdaq",
+        "nyse",
+        "xetra",
+        "binance_futures",
+        "bealod_solana",
+    ):
+        return None
+    strategy = impact.get("strategy_id")
+    summary = impact.get("summary")
+    if not isinstance(strategy, str) or not 0 < len(strategy.strip()) <= 100:
+        return None
+    if not isinstance(summary, str) or not 0 < len(summary.strip()) <= 500:
+        return None
+    try:
+        evaluated = _stamp(impact.get("evaluated_at"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not published <= evaluated <= snapshot:
+        return None
+    return {
+        "strategy_id": strategy,
+        "market_id": impact["market_id"],
+        "summary": summary,
+        "evaluated_at": evaluated.isoformat(),
+    }
+
+
 def read_news(path: Path, now: datetime) -> dict:
     base = {
         "status": "not_configured",
@@ -77,12 +108,14 @@ def read_news(path: Path, now: datetime) -> dict:
                 raise ValueError("news_item_future")
             if stamp - published > timedelta(days=3):
                 continue
+            impact = _strategy_impact(item, published, stamp)
             rows.append(
                 {
                     "title": title,
                     "url": url,
                     "publisher": publisher,
                     "published_at": published.isoformat(),
+                    **({"strategy_impact": impact} if impact else {}),
                 }
             )
         rows.sort(key=lambda r: r["published_at"], reverse=True)

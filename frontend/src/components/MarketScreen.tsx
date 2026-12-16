@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { ChartData, InstrumentSelection, PaperPosition } from "../api/types";
+import type { InstrumentSelection, NewsRegion, PaperPosition } from "../api/types";
 import { MarketObservations } from "./MarketObservations";
 import { Badge } from "./Badge";
-import { PriceChart, EquityChart, type TradeMarker } from "./PriceChart";
+import { EquityChart } from "./PriceChart";
+import { MarketPriceChart } from "./MarketPriceChart";
+import { NewsFeedList } from "./NewsPanel";
 import { AUTO_STATE_LABELS, BLOCKER_LABELS } from "./TerminalHome";
 
 export const MARKET_TITLES: Record<string, string> = {
@@ -14,6 +16,15 @@ export const MARKET_TITLES: Record<string, string> = {
   nasdaq: "NASDAQ",
   nyse: "NYSE",
   xetra: "XETRA",
+};
+
+const MARKET_NEWS: Record<string, { region: NewsRegion; label: string }> = {
+  bist: { region: "tr", label: "Türkiye duyuruları" },
+  nasdaq: { region: "us", label: "ABD piyasa duyuruları" },
+  nyse: { region: "us", label: "ABD piyasa duyuruları" },
+  xetra: { region: "europe", label: "Avrupa Merkez Bankası duyuruları" },
+  binance_futures: { region: "binance_usdm", label: "USD-M duyuruları" },
+  bealod_solana: { region: "solana", label: "Solana ekosistem haberleri" },
 };
 
 const EQUITIES = ["bist", "nasdaq", "nyse", "xetra"];
@@ -40,18 +51,13 @@ export function MarketScreen({ marketId, instrument }: {
   const sources = useApi(api.dataSources);
   const replays = useApi(() => api.replays(marketId));
   const [positions, setPositions] = useState<Record<number, PaperPosition[]>>({});
-  const [chart, setChart] = useState<ChartData | null>(null);
-  const [chartError, setChartError] = useState<string | null>(null);
-  const [symbol, setSymbol] = useState(instrument?.symbol ?? "");
-  const [adapter, setAdapter] = useState(instrument?.adapter_id ?? "");
-  const [timeframe, setTimeframe] = useState(instrument?.timeframe ?? "1d");
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [controlBusy, setControlBusy] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState("");
   const [activationNote, setActivationNote] = useState("");
   const [approved, setApproved] = useState(false);
 
+  const news = MARKET_NEWS[marketId];
   const mine = (accounts.data ?? []).filter((a) => a.market_id === marketId);
   const localSources = (sources.data ?? []).filter((s) => s.markets.includes(marketId) && !s.requires_network);
   const status = detail.data?.status;
@@ -104,29 +110,6 @@ export function MarketScreen({ marketId, instrument }: {
     }
   }
 
-  async function loadChart() {
-    setChart(null);
-    setChartError(null);
-    setBusy(true);
-    try {
-      setChart(await api.chart({ market_id: marketId, adapter_id: adapter || localSources[0]?.id || "", symbol: symbol.trim(), timeframe }));
-    } catch (e) {
-      setChart(null);
-      setChartError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const markers: TradeMarker[] = chart
-    ? trades
-        .filter((t) => t.symbol === chart.symbol)
-        .flatMap((t) => [
-          { at: t.entry_observed_at ?? t.opened_at, side: "entry" as const, price: Number(t.entry_price) },
-          ...(t.closed_at && t.exit_price ? [{ at: t.exit_observed_at ?? t.closed_at, side: "exit" as const, price: Number(t.exit_price) }] : []),
-        ])
-    : [];
-
   return (
     <section className="market-screen" aria-label={`${MARKET_TITLES[marketId]} ekranı`}>
       <div className="terminal-heading">
@@ -136,6 +119,11 @@ export function MarketScreen({ marketId, instrument }: {
         </div>
       </div>
       {message && <p role="alert" className="error">{message}</p>}
+      <MarketPriceChart marketId={marketId} instrument={instrument} sources={localSources} trades={trades} />
+      {news && <article className="card">
+        <div className="terminal-card-head"><h3>{MARKET_TITLES[marketId]} · {news.label}</h3><a href="#/news">Haber Merkezi</a></div>
+        <NewsFeedList key={marketId} region={news.region} compact />
+      </article>}
       <div className="grid">
         <article className="card">
           <h3>Motor ve strateji</h3>
@@ -225,36 +213,6 @@ export function MarketScreen({ marketId, instrument }: {
             )}
           </div>
         ))}
-      </article>
-
-      <article className="card">
-        <h3>Grafik (geçmiş veri)</h3>
-        <div className="form-row">
-          <label>Kaynak
-            <select disabled={busy} value={adapter} onChange={(e) => setAdapter(e.target.value)}>
-              <option value="">{localSources[0]?.id ?? "kaynak yok"}</option>
-              {localSources.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
-            </select>
-          </label>
-          <label>Sembol <input disabled={busy} value={symbol} onChange={(e) => setSymbol(e.target.value)} maxLength={200} /></label>
-          <label>Zaman dilimi
-            <select disabled={busy} value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>
-              {[...new Set(["5m", "1h", "1d", instrument?.timeframe ?? "1d"])].map(frame => <option key={frame} value={frame}>{frame}</option>)}
-            </select>
-          </label>
-          <button disabled={busy || !symbol.trim() || localSources.length === 0} onClick={loadChart}>
-            {busy ? "Yükleniyor…" : "Grafiği yükle"}
-          </button>
-        </div>
-        {chartError && <p className="error">{chartError}</p>}
-        {chart && <>
-          <p className="hint">
-            {chart.data_status ?? chart.price_kind} · {chart.adapter_id} · {chart.currency ?? "—"} ·
-            {" "}{chart.timeframe} · Son mum {chart.last_bar_at ?? chart.bars.at(-1)?.t ?? "—"} ·
-            {" "}Mum yaşı {chart.bar_age_seconds == null ? "—" : `${chart.bar_age_seconds} sn`}
-          </p>
-          <PriceChart key={JSON.stringify([chart.adapter_id, chart.symbol, chart.timeframe])} bars={chart.bars} markers={markers} title={`${chart.symbol} ${chart.timeframe}`} />
-        </>}
       </article>
 
       <article className="card">

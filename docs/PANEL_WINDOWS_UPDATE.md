@@ -10,16 +10,18 @@ $Package = 'C:\ALODBE-updates\ALODBE-V2.0.027'
 $Release = Get-Content -Raw (Join-Path $Package 'release-manifest.json') | ConvertFrom-Json
 $InstalledCommit = '<kurulum-makbuzundaki-64-karakterli-commit>'
 
-# Mevcut yetkili operatör ve planlı bakım penceresi gerektirir.
-& "$Root\scripts\stop_windows.ps1" -InstallRoot $Root
-& "$Root\scripts\backup_windows.ps1" -InstallRoot $Root
+# Gerekirse, eski sürümü kurduğunuz operatör oturumunda durdurun.
+& "$Package\scripts\stop_windows.ps1" -InstallRoot $Root
+if (Test-Path -LiteralPath "$Root\scripts\backup_windows.ps1") {
+    & "$Root\scripts\backup_windows.ps1" -InstallRoot $Root
+}
 & "$Package\scripts\update_windows.ps1" -InstallRoot $Root -Commit $Release.commit -InstalledCommit $InstalledCommit
 # start_windows.ps1 ön planda çalışır. verify komutunu ikinci PowerShell'de çalıştırın.
 & "$Root\scripts\start_windows.ps1"
 & "$Root\scripts\verify_windows.ps1"
 ```
 
-`backup_windows.ps1` mevcut kodu, makbuzu, operatör yapılandırmasını ve SQLite yedeğini alır. V131 ve DPAPI sırları mevcut yerde kalır. Başarılı güncellemenin çıktısındaki update yedek kimliğini saklayın. Varsayılan rollback güncel defteri korur, önceki kod ve kurulum makbuzunu döndürür.
+Güncelleme kod, makbuz, operatör yapılandırması ve SQLite için doğrulanmış bir yedek alır. Kurulu sürüm destekliyorsa `backup_windows.ps1` ayrıca bağımsız bir ön yedek alır. V131 ve DPAPI sırları mevcut yerde kalır. Başarılı güncellemenin çıktısındaki update yedek kimliğini saklayın. Varsayılan rollback güncel defteri korur, önceki kod ve kurulum makbuzunu döndürür.
 
 ```powershell
 & "$Root\scripts\stop_windows.ps1" -InstallRoot $Root
@@ -29,4 +31,4 @@ $InstalledCommit = '<kurulum-makbuzundaki-64-karakterli-commit>'
 & "$Root\scripts\verify_windows.ps1"
 ```
 
-Sadece kod rollback’i bu aday için yeterlidir çünkü SQLite şeması değişmedi. `-RestoreDatabase` ayrı bir operatör kararıdır ve yedek sonrasındaki paper kayıtlarını etkin veritabanından kaldırır. Önceki ve sonraki yedeğin konumunu kaydedin. Windows Server 2022 üzerinde install/update/restart/rollback kabulü bu Cloud makinesinde çalıştırılmadı.
+V2.0.025 Market Data Recovery ile V2.0.027 SQLite şema sürümü aynıdır. Daha eski bir sürümden geldiyseniz ve güncelleme şemayı yükselttiyse varsayılan rollback işlemi güvenli şekilde reddedilir. `-RestoreDatabase` ayrı bir operatör kararıdır. Bu bayrakla yedek sonrasındaki Paper kayıtları etkin veritabanından çıkar ve rollback öncesi güvenlik yedeğinde saklanır. İki yedeğin de konumunu kaydedin. Bu Cloud makinesi Windows Server 2022 değildir. GitHub Actions sonucu için teslim kabul raporuna bakın.

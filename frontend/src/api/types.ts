@@ -325,7 +325,7 @@ export interface TerminalOverview {
   external_etre_risk_linked: false;
   portfolio: {
     scope: "internal_paper_only";
-    marking: "last_fill_price_not_live";
+    marking: "last_fill_price_not_live" | "last_fill_or_server_quote_mark_not_streaming";
     totals_by_currency: TerminalCurrencyTotal[];
     accounts: (TerminalCurrencyTotal & { id: number; name: string; market_id: string })[];
     positions: {

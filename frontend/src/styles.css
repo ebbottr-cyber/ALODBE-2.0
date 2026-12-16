@@ -141,3 +141,7 @@ code { display: block; background: var(--bg); padding: 6px 8px; border-radius: 6
   .terminal-brand { min-width: 0; }
   .terminal-header .badge { font-size: .65rem; }
 }
+
+.market-status-strip { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 4px 0 12px; margin-bottom: 12px; }
+.market-status-strip button { flex: 0 0 auto; display: grid; gap: 4px; text-align: left; min-width: 140px; }
+.market-status-strip button span { color: var(--muted); font-size: .75rem; font-weight: 400; }
